@@ -146,9 +146,25 @@ function showCurves(drive) {
   byId('curve-tables').replaceChildren(...nodes);
 }
 
+function showGearChips(gears, activeGear, isRaw, segments) {
+  const list = gears?.length ? gears : [0.2, 0.4, 0.6, 0.8, 1.0];
+  const measured = new Set((segments || []).map(seg => Math.round(seg.gear_duty * 100)));
+  const activePct = Math.round((activeGear || 0.2) * 100);
+  const chips = list.map(g => {
+    const pct = Math.round(g * 100);
+    const chip = document.createElement('span');
+    chip.className = 'cal-gear-chip';
+    if (measured.has(pct)) chip.classList.add('done');
+    if (isRaw && pct === activePct) chip.classList.add('active');
+    chip.textContent = `${pct}%${measured.has(pct) ? ' ✓' : ''}`;
+    return chip;
+  });
+  byId('gear-chips').replaceChildren(...chips);
+}
+
 function updateDrive() {
   const drive = state.drive_calibration;
-  const current = state.calibration_state;
+  const current = state.calibration_state || {};
   const joy = state.environment.joy_state;
   const joyCal = drive.joy_cal || {};
   const locked = state.busy || requested;
@@ -172,13 +188,13 @@ function updateDrive() {
       ? '标定已应用到 ESP32 与底盘'
       : isRaw ? `第二步 · A 裸占空比标定 (${gearPct}%)` : '第二步 · 准备标定 / 普通驾驶 (B)';
 
-  let hint = current?.hint || '先用手柄 B（普通驾驶 · 速度模式）或手推建立临时局部地图，地图够用后点击「确认局部地图」。';
+  let hint = current.hint || '先用手柄 B（普通驾驶 · 速度模式）或手推建立临时局部地图，地图够用后点击「确认局部地图」。';
   if (drive.blocker) hint = drive.blocker;
   else if (!mapLocked && !tracking) hint = '等待雷达建立首帧局部图…';
   else if (mapLocked && !(drive.segments || []).length && drive.manual_status !== 'recording') {
     hint = isRaw
-      ? `已进入裸占空比模式（当前 ${gearPct}%）。用十字键换挡，推杆保持 ≥ 0.6s 松手即记；随时按 B 回普通驾驶。`
-      : '局部图已锁定！请按手柄 A 进入裸占空比标定，或保持 B 普通驾驶移动车体。';
+      ? `十字键调档 (20%–100%)，推杆保持 ≥ 0.6s 松手即记；可乱序执行，同动作同档位最新覆盖旧值。`
+      : '局部图已锁定！按手柄 A 进入裸占空比标定，或保持 B 普通驾驶移动车体。';
   }
   byId('drive-instruction').textContent = hint;
 
@@ -189,23 +205,70 @@ function updateDrive() {
   byId('unlock-map').disabled = locked || isRaw;
 
   byId('manual-cal-box').hidden = !mapLocked;
-  byId('joy-mode-badge').textContent = isRaw ? 'A · 裸占空比标定中' : 'B · 普通驾驶（发速度·不记录）';
-  byId('joy-mode-badge').classList.toggle('online', isRaw);
-  byId('gear-badge').textContent = isRaw ? `档位 ${gearPct}%` : '速度控制';
+  byId('cal-hero').classList.toggle('raw', isRaw);
+  byId('joy-mode-badge').textContent = isRaw ? 'A · 裸占空比' : 'B · 普通驾驶';
+  byId('gear-badge').textContent = isRaw ? `${gearPct}%` : '速度';
 
+  const banner = byId('manual-live');
+  banner.classList.remove('recording', 'ramping', 'danger');
   let liveText = '等待推杆…';
-  if (joyCal.braking) liveText = 'LB 刹车保持中（不记录）';
-  else if (joyCal.wait_neutral) liveText = '请先将摇杆回中再推杆';
-  else if (drive.manual_status === 'recording') liveText = `正在记录平直输出段：${(drive.active_duration_s || 0).toFixed(1)} s（松手保存）`;
-  else if (drive.manual_status === 'ramping') liveText = '正在斜坡爬升至目标档位…';
-  else if (isRaw) liveText = `已就绪 · 十字键换挡（当前 ${gearPct}%），支持前后、旋转与复合转弯`;
-  else liveText = '当前为 B 普通驾驶（巡航 0.5 m/s · RB 疾跑 1.0 m/s），按 A 切换裸占空比采集';
-  byId('manual-live').textContent = liveText;
+  let hudState = isRaw ? '等待推杆' : '按 A 进入标定';
+  let hudClass = isRaw ? 'raw' : '';
+  if (drive.blocker) {
+    liveText = drive.blocker;
+    hudState = drive.blocker;
+    hudClass = 'danger';
+    banner.classList.add('danger');
+  } else if (joyCal.braking) {
+    liveText = 'LB 刹车保持中（本段不记录）';
+    hudState = 'LB 刹车';
+    hudClass = 'danger';
+    banner.classList.add('danger');
+  } else if (joyCal.wait_neutral) {
+    liveText = '请先将摇杆回中再推杆';
+    hudState = '摇杆回中后可用';
+    hudClass = 'warn';
+    banner.classList.add('ramping');
+  } else if (drive.manual_status === 'recording') {
+    const sec = (drive.active_duration_s || 0).toFixed(1);
+    liveText = `正在记录平直段：${sec} s（松手即保存）`;
+    hudState = `记录中 ${sec}s`;
+    hudClass = 'recording';
+    banner.classList.add('recording');
+  } else if (drive.manual_status === 'ramping') {
+    liveText = `正在爬坡到 ${gearPct}%…`;
+    hudState = '爬坡中…';
+    hudClass = 'warn';
+    banner.classList.add('ramping');
+  } else if (isRaw) {
+    liveText = `就绪 · 十字键换挡（当前 ${gearPct}%），推杆保持 ≥ 0.6s`;
+    hudState = '推杆开跑';
+  } else {
+    liveText = '当前 B 普通驾驶（巡航 0.5 · 疾跑 1.0 m/s），按 A 开始标定';
+  }
+  banner.textContent = liveText;
+
+  const liveSpeed = Math.abs(current.speed_mps || 0);
+  const liveYaw = Math.abs((current.yaw_rate_radps || 0) * 180 / Math.PI);
+  byId('live-speed').textContent = `${liveSpeed.toFixed(2)} m/s`;
+  byId('live-yaw').textContent = `${liveYaw.toFixed(1)} °/s`;
+
+  const hud = byId('cal-hud');
+  hud.hidden = !mapLocked;
+  hud.className = `cal-hud ${hudClass}`.trim();
+  byId('hud-mode').textContent = isRaw ? 'A 裸占空比' : 'B 普通驾驶';
+  byId('hud-gear').textContent = isRaw ? `${gearPct}%` : `${liveSpeed.toFixed(2)} m/s`;
+  byId('hud-state').textContent = `${hudState} · v=${liveSpeed.toFixed(2)} m/s · ω=${liveYaw.toFixed(1)} °/s`;
+
+  showGearChips(joyCal.gears, joyCal.gear_duty, isRaw, drive.segments);
 
   const trim = drive.trim || {};
-  byId('trim-summary').textContent = trim.queried
-    ? `ESP32 当前 NVS 配平：左 ${trim.left_pm}‰ / 右 ${trim.right_pm}‰`
-    : 'ESP32 NVS 配平读取中…';
+  const analysis = drive.analysis || {};
+  const trimNow = trim.queried ? `ESP32 NVS：左 ${trim.left_pm}‰ / 右 ${trim.right_pm}‰` : 'ESP32 NVS：读取中…';
+  const trimRec = analysis.segment_count
+    ? `  →  实测偏差 ${analysis.diff_pct >= 0 ? '+' : ''}${analysis.diff_pct.toFixed(2)}%（建议 左 ${analysis.left_trim_pm}‰ / 右 ${analysis.right_trim_pm}‰）`
+    : '';
+  byId('trim-summary').textContent = trimNow + trimRec;
 
   const segCount = (drive.segments || []).length;
   byId('undo-drive').hidden = !mapLocked || segCount === 0;

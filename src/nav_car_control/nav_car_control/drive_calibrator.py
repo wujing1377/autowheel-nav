@@ -855,8 +855,10 @@ class DriveCalibrator(Node):
         else:
             kind = 'composite'
         dur = plateau[-1]['time_s'] - plateau[0]['time_s']
+        slot = (round(float(tgt[0]), 2), round(float(tgt[1]), 2))
         entry = {
-            'index': len(self.manual_segments) + 1,
+            'index': 0,
+            'slot': f'{slot[0]:+.2f},{slot[1]:+.2f}',
             'kind': kind,
             'gear_duty': round(float(seg['gear']), 2),
             'target_left': round(float(tgt[0]), 4),
@@ -872,14 +874,20 @@ class DriveCalibrator(Node):
             'right_speed_mps': round(float(v_right), 4),
             'trace': plateau,
         }
-        self.manual_segments.append(entry)
+        kept = [item for item in self.manual_segments if item.get('slot') != entry['slot']]
+        replaced = len(kept) < len(self.manual_segments)
+        kept.append(entry)
+        for idx, item in enumerate(kept, 1):
+            item['index'] = idx
+        self.manual_segments = kept
         analysis = self._manual_analyze()
         self._save_manual()
         trim_note = ''
         if analysis:
             trim_note = f' · 推荐配平 L={analysis["left_trim_pm"]}‰/R={analysis["right_trim_pm"]}‰ ({analysis["diff_pct"]:+.2f}%)'
+        verb = '已覆盖更新' if replaced else '已记录'
         self.hint = (
-            f'已记录第 {entry["index"]} 段（{kind} {int(round(entry["gear_duty"] * 100))}% · {dur:.1f}s）：'
+            f'{verb}第 {entry["index"]} 项（{kind} {int(round(entry["gear_duty"] * 100))}% · {dur:.1f}s）：'
             f'v={vx:+.2f}m/s, ω={wz * 180 / math.pi:+.1f}°/s{trim_note}'
         )
         self.get_logger().info(self.hint)

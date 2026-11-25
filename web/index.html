@@ -8,7 +8,7 @@
   <script src="/roslib.min.js" defer></script>
   <script type="module" src="/drive-calibration.js"></script>
 </head>
-<body class="session-page">
+<body class="session-page cal-page">
   <header class="topbar"><span class="brand">轮椅工作台</span><div class="drive-actions">
     <span id="joy-status" class="status" hidden>正在读取手柄状态</span>
     <button id="finish" class="secondary" type="button">结束会话</button>
@@ -27,6 +27,11 @@
           <label><input type="checkbox" id="show-nav-scan" checked><span class="dot navscan"></span>C16 切片</label>
           <label><input type="checkbox" id="show-path" checked><span class="dot trace"></span>定位轨迹</label>
         </div>
+        <div id="cal-hud" class="cal-hud" hidden>
+          <span id="hud-mode" class="cal-hud-mode">B 普通驾驶</span>
+          <span id="hud-gear" class="cal-hud-gear">20%</span>
+          <span id="hud-state" class="cal-hud-state">按 A 标定</span>
+        </div>
         <button type="button" id="center" class="secondary">回到车体</button>
         <span id="scale" class="scale"></span>
       </section>
@@ -39,12 +44,29 @@
             <button type="button" class="secondary" id="unlock-map" hidden>返回继续建图</button>
           </div>
           <div id="manual-cal-box" hidden>
-            <div class="panel-heading">
-              <span id="joy-mode-badge" class="status">B · 普通驾驶（发速度）</span>
-              <span id="gear-badge" class="status">档位 20%</span>
+            <div id="cal-hero" class="cal-hero">
+              <div>
+                <div class="cal-hero-label">当前手柄模式</div>
+                <div id="joy-mode-badge" class="cal-hero-mode">B 普通驾驶</div>
+              </div>
+              <div>
+                <div class="cal-hero-label" style="text-align:right">当前档位</div>
+                <div id="gear-badge" class="cal-hero-gear">20%</div>
+              </div>
             </div>
-            <p id="manual-live" class="muted">按 A 进裸占空比标定 · 十字键调档 (20%–100%) · 推杆保持平直 ≥ 0.6s 松手即记 · LB 刹车 · 按 B 回普通驾驶</p>
-            <p id="trim-summary" class="muted">ESP32 当前配平：—</p>
+            <div id="manual-live" class="cal-live-banner">等待推杆…</div>
+            <div class="cal-metrics">
+              <div class="cal-metric">
+                <div class="cal-metric-label">实时线速度</div>
+                <div id="live-speed" class="cal-metric-value">0.00 m/s</div>
+              </div>
+              <div class="cal-metric">
+                <div class="cal-metric-label">实时角速度</div>
+                <div id="live-yaw" class="cal-metric-value">0.0 °/s</div>
+              </div>
+            </div>
+            <div id="gear-chips" class="cal-gears"></div>
+            <div id="trim-summary" class="cal-trim-big">ESP32 NVS 配平：读取中…</div>
           </div>
           <div id="drive-actions" class="drive-actions">
             <button type="button" class="secondary" id="undo-drive" hidden>撤销上一段</button>
@@ -52,10 +74,10 @@
             <button type="button" class="primary" id="apply-drive" hidden>应用标定（写 NVS + 生效曲线）</button>
           </div>
           <details id="drive-segments" hidden open>
-            <summary>已采集平直段 (<span id="seg-count">0</span>)</summary>
+            <summary>有效平直段 (<span id="seg-count">0</span> · 同动作同档位以最新为准)</summary>
             <div id="segment-table"></div>
           </details>
-          <details id="drive-results" hidden>
+          <details id="drive-results" hidden open>
             <summary>左右配平与速度曲线</summary>
             <div id="curve-tables"></div>
           </details>
