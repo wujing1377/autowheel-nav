@@ -65,7 +65,13 @@
                 <div id="live-yaw" class="cal-metric-value">0.0 °/s</div>
               </div>
             </div>
-            <div id="gear-chips" class="cal-gears"></div>
+            <div class="cal-matrix-wrap">
+              <div class="cal-matrix-head">
+                <strong>标定完成矩阵</strong>
+                <span id="matrix-count">0 项已测（同项覆盖）</span>
+              </div>
+              <table id="cal-matrix" class="cal-matrix" aria-label="档位与项目完成矩阵"></table>
+            </div>
             <div id="trim-summary" class="cal-trim-big">ESP32 NVS 配平：读取中…</div>
           </div>
           <div id="drive-actions" class="drive-actions">

@@ -100,6 +100,18 @@ button { min-height: 42px; padding: 8px 15px; border-radius: 10px; font-size: .9
 .cal-gear-chip { padding: 5px 10px; border-radius: 999px; font-size: .9rem; font-weight: 700; font-variant-numeric: tabular-nums; border: 1px solid var(--edge); background: #121b1d; color: var(--muted); }
 .cal-gear-chip.done { border-color: #2f574b; background: #142c24; color: var(--accent); }
 .cal-gear-chip.active { border-color: var(--accent); box-shadow: 0 0 0 2px #2f574b; color: #fff; }
+.cal-matrix-wrap { margin-top: 10px; padding: 10px 12px; border-radius: 12px; background: #121b1d; border: 1px solid var(--edge); }
+.cal-matrix-head { display: flex; justify-content: space-between; align-items: baseline; font-size: .84rem; color: var(--muted); margin-bottom: 6px; }
+.cal-matrix-head strong { color: #edf3f3; font-size: .95rem; }
+.cal-matrix { width: 100%; border-collapse: separate; border-spacing: 4px; margin-top: 0 !important; font-variant-numeric: tabular-nums; }
+.cal-matrix th, .cal-matrix td { text-align: center !important; padding: 5px 3px !important; border-radius: 7px; font-size: .82rem; border-bottom: none !important; }
+.cal-matrix thead th { color: var(--muted); font-weight: 700; background: #172224; }
+.cal-matrix thead th.active-col { color: #10241e; background: var(--accent); }
+.cal-matrix tbody th { text-align: left !important; padding: 5px 6px !important; color: #cfdcdc; font-weight: 680; background: #172224; white-space: nowrap; }
+.cal-matrix td.cell { background: #162022; color: #5b6e70; border: 1px solid #223032; font-weight: 650; }
+.cal-matrix td.cell.active-col { border-color: #3f6d60; }
+.cal-matrix td.cell.done { background: #143628; color: #b7ffdc; border-color: #3c8c6b; }
+.cal-matrix td.cell.done.latest { box-shadow: 0 0 0 2px #9fe6d3; color: #fff; }
 .cal-trim-big { margin-top: 10px; padding: 10px 12px; border-radius: 12px; background: #121b1d; border: 1px solid var(--edge); font-size: 1.02rem; font-weight: 680; font-variant-numeric: tabular-nums; color: #edf3f3; }
 .viewport { position: relative; min-height: max(510px, calc(100dvh - 225px)); border: 1px solid var(--edge); border-radius: 18px; overflow: hidden; background: #0e1719; }
 .viewport canvas { display: block; position: absolute; inset: 0; width: 100%; height: 100%; touch-action: none; cursor: grab; }

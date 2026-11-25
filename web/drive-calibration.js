@@ -146,20 +146,84 @@ function showCurves(drive) {
   byId('curve-tables').replaceChildren(...nodes);
 }
 
-function showGearChips(gears, activeGear, isRaw, segments) {
+const matrixRows = [
+  { kind: 'forward', label: '直行' },
+  { kind: 'reverse', label: '倒车' },
+  { kind: 'spin_ccw', label: '左旋' },
+  { kind: 'spin_cw', label: '右旋' },
+  { kind: 'composite', label: '复合' },
+];
+let previousMatrix = '';
+
+function showMatrix(gears, activeGear, isRaw, segments) {
   const list = gears?.length ? gears : [0.2, 0.4, 0.6, 0.8, 1.0];
-  const measured = new Set((segments || []).map(seg => Math.round(seg.gear_duty * 100)));
+  const segList = segments || [];
   const activePct = Math.round((activeGear || 0.2) * 100);
-  const chips = list.map(g => {
+  const latestSeg = segList.length ? segList[segList.length - 1] : null;
+  const sig = JSON.stringify([list, activePct, isRaw, segList]);
+  if (sig === previousMatrix) return;
+  previousMatrix = sig;
+
+  const lookup = new Map();
+  for (const seg of segList) {
+    const pct = Math.round(seg.gear_duty * 100);
+    const key = `${seg.kind}:${pct}`;
+    const prev = lookup.get(key) || [];
+    prev.push(seg);
+    lookup.set(key, prev);
+  }
+  byId('matrix-count').textContent = `${segList.length} 项已测 · 乱序可覆盖`;
+
+  const table = byId('cal-matrix');
+  const thead = document.createElement('thead');
+  const headRow = thead.insertRow();
+  const corner = document.createElement('th');
+  corner.textContent = '项目 \\ 档';
+  headRow.append(corner);
+  for (const g of list) {
     const pct = Math.round(g * 100);
-    const chip = document.createElement('span');
-    chip.className = 'cal-gear-chip';
-    if (measured.has(pct)) chip.classList.add('done');
-    if (isRaw && pct === activePct) chip.classList.add('active');
-    chip.textContent = `${pct}%${measured.has(pct) ? ' ✓' : ''}`;
-    return chip;
-  });
-  byId('gear-chips').replaceChildren(...chips);
+    const th = document.createElement('th');
+    th.textContent = `${pct}%`;
+    if (isRaw && pct === activePct) th.classList.add('active-col');
+    headRow.append(th);
+  }
+
+  const tbody = document.createElement('tbody');
+  for (const rowDef of matrixRows) {
+    const tr = tbody.insertRow();
+    const rowHead = document.createElement('th');
+    rowHead.scope = 'row';
+    rowHead.textContent = rowDef.label;
+    tr.append(rowHead);
+
+    for (const g of list) {
+      const pct = Math.round(g * 100);
+      const cell = tr.insertCell();
+      cell.className = 'cell';
+      if (isRaw && pct === activePct) cell.classList.add('active-col');
+      const items = lookup.get(`${rowDef.kind}:${pct}`) || [];
+      if (!items.length) {
+        cell.textContent = '—';
+        continue;
+      }
+      cell.classList.add('done');
+      const lastItem = items[items.length - 1];
+      if (latestSeg && items.some(item => item.index === latestSeg.index)) {
+        cell.classList.add('latest');
+      }
+      if (rowDef.kind === 'forward' || rowDef.kind === 'reverse') {
+        cell.textContent = Math.abs(lastItem.speed_mps).toFixed(2);
+      } else if (rowDef.kind === 'spin_ccw' || rowDef.kind === 'spin_cw') {
+        cell.textContent = `${Math.round(Math.abs(lastItem.angular_speed_radps) * 180 / Math.PI)}°`;
+      } else {
+        cell.textContent = items.length > 1 ? `✓${items.length}` : '✓';
+      }
+      cell.title = items.map(item =>
+        `${rowDef.label} ${pct}% (${item.duration_s.toFixed(1)}s): v=${item.speed_mps.toFixed(2)} m/s, ω=${(item.angular_speed_radps * 180 / Math.PI).toFixed(1)}°/s`
+      ).join('\n');
+    }
+  }
+  table.replaceChildren(thead, tbody);
 }
 
 function updateDrive() {
@@ -260,7 +324,7 @@ function updateDrive() {
   byId('hud-gear').textContent = isRaw ? `${gearPct}%` : `${liveSpeed.toFixed(2)} m/s`;
   byId('hud-state').textContent = `${hudState} · v=${liveSpeed.toFixed(2)} m/s · ω=${liveYaw.toFixed(1)} °/s`;
 
-  showGearChips(joyCal.gears, joyCal.gear_duty, isRaw, drive.segments);
+  showMatrix(joyCal.gears, joyCal.gear_duty, isRaw, drive.segments);
 
   const trim = drive.trim || {};
   const analysis = drive.analysis || {};
