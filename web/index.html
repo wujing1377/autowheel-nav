@@ -1,0 +1,75 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>油门标定 · 轮椅工作台</title>
+  <link rel="stylesheet" href="/workbench.css">
+  <script src="/roslib.min.js" defer></script>
+  <script type="module" src="/drive-calibration.js"></script>
+</head>
+<body class="session-page">
+  <header class="topbar"><span class="brand">轮椅工作台</span><div class="drive-actions">
+    <span id="joy-status" class="status" hidden>正在读取手柄状态</span>
+    <button id="finish" class="secondary" type="button">结束会话</button>
+  </div></header>
+  <main class="session">
+    <div class="session-heading">
+      <h1>油门标定</h1>
+      <span class="status" id="tracking">等待定位</span>
+    </div>
+    <div class="workspace">
+      <section class="viewport" aria-label="实时地图">
+        <canvas id="map" aria-label="实时点云与定位轨迹"></canvas>
+        <div class="layers">
+          <label><input type="checkbox" id="show-cloud" checked><span class="dot cloud"></span>3D 点云</label>
+          <label><input type="checkbox" id="show-scans" checked><span class="dot scans"></span>N10 扫描</label>
+          <label><input type="checkbox" id="show-nav-scan" checked><span class="dot navscan"></span>C16 切片</label>
+          <label><input type="checkbox" id="show-path" checked><span class="dot trace"></span>定位轨迹</label>
+        </div>
+        <button type="button" id="center" class="secondary">回到车体</button>
+        <span id="scale" class="scale"></span>
+      </section>
+      <aside>
+        <section class="panel drive-panel" id="drive-panel" hidden>
+          <h2 id="drive-title">第一步 · 局部建图</h2>
+          <p id="drive-instruction" class="muted">先用手柄 B（普通驾驶 · 速度模式）或手推建立临时局部地图，地图够用后点击「确认局部地图」。</p>
+          <div id="map-stage-bar" class="map-stage-bar">
+            <button type="button" class="primary" id="lock-map" hidden>确认局部地图（切定位）</button>
+            <button type="button" class="secondary" id="unlock-map" hidden>返回继续建图</button>
+          </div>
+          <div id="manual-cal-box" hidden>
+            <div class="panel-heading">
+              <span id="joy-mode-badge" class="status">B · 普通驾驶（发速度）</span>
+              <span id="gear-badge" class="status">档位 20%</span>
+            </div>
+            <p id="manual-live" class="muted">按 A 进裸占空比标定 · 十字键调档 (20%–100%) · 推杆保持平直 ≥ 0.6s 松手即记 · LB 刹车 · 按 B 回普通驾驶</p>
+            <p id="trim-summary" class="muted">ESP32 当前配平：—</p>
+          </div>
+          <div id="drive-actions" class="drive-actions">
+            <button type="button" class="secondary" id="undo-drive" hidden>撤销上一段</button>
+            <button type="button" class="secondary" id="clear-drive" hidden>清空重测</button>
+            <button type="button" class="primary" id="apply-drive" hidden>应用标定（写 NVS + 生效曲线）</button>
+          </div>
+          <details id="drive-segments" hidden open>
+            <summary>已采集平直段 (<span id="seg-count">0</span>)</summary>
+            <div id="segment-table"></div>
+          </details>
+          <details id="drive-results" hidden>
+            <summary>左右配平与速度曲线</summary>
+            <div id="curve-tables"></div>
+          </details>
+        </section>
+        <section class="panel pose" id="pose-panel">
+          <div class="panel-heading"><h2>当前位姿</h2></div>
+          <dl><div><dt>X</dt><dd id="pose-x">—</dd></div><div><dt>Y</dt><dd id="pose-y">—</dd></div>
+            <div><dt>本地航向</dt><dd id="pose-yaw">—</dd></div><div><dt>关键帧</dt><dd id="keyframes">—</dd></div>
+            <div id="geo-direction" hidden><dt>地理方位 · 真北</dt><dd id="geo-bearing">—</dd></div></dl>
+          <p id="gnss-status" class="sensor-status" hidden></p>
+        </section>
+        <p class="message" id="message" role="status"></p>
+      </aside>
+    </div>
+  </main>
+</body>
+</html>

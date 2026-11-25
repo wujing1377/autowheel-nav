@@ -1,0 +1,15 @@
+/**:
+  ros__parameters:
+    use_sim_time: false
+    interface_selection: serial
+    lidar_name: N10
+    frame_id: scan_left_link
+    scan_topic: /scan_left/vendor
+    use_gps_ts: false
+    angle_disable_min: 0.0
+    angle_disable_max: 0.0
+    min_range: 0.05
+    max_range: 25.0
+    compensation: false
+    pubScan: true
+    pubPointCloud2: false

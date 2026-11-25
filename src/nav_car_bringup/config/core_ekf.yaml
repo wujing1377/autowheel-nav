@@ -1,0 +1,28 @@
+core_ekf:
+  ros__parameters:
+    node.predict_frequency: 50.0
+    node.extend_state_step: 50
+    node.enable_yaw_bias_estimation: true
+    pose_measurement.pose_additional_delay: 0.0
+    pose_measurement.pose_smoothing_steps: 5
+    pose_measurement.pose_gate_dist: 49.5
+    twist_measurement.twist_additional_delay: 0.0
+    twist_measurement.twist_smoothing_steps: 2
+    twist_measurement.twist_gate_dist: 46.1
+    process_noise.proc_stddev_yaw_c: 0.005
+    process_noise.proc_stddev_vx_c: 10.0
+    process_noise.proc_stddev_wz_c: 5.0
+    sources.imu: true
+    sources.ndt: true
+    sources.gnss: false
+    sources.open_loop: false
+    imu.angular_velocity_stddev: 0.03
+    gnss.origin_configured: false
+    gnss.origin_latitude: 32.0
+    gnss.origin_longitude: 118.0
+    gnss.map_x: -6.0
+    gnss.map_y: 24.0
+    gnss.map_yaw: 1.5708
+    gnss.position_stddev: 2.0
+    gnss.antenna_x: 0.0
+    gnss.antenna_y: 0.0

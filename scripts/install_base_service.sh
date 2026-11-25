@@ -1,0 +1,33 @@
+#!/usr/bin/env bash
+set -euo pipefail
+ROOT="$(cd "$(dirname "$0")/.." && pwd)"
+profile="$(realpath "${1:-$ROOT/src/nav_car_bringup/config/cv15s_hardware.json}")"
+[[ -r "$ROOT/install/setup.bash" ]] || { printf 'Build the ROS workspace before installing the service.\n' >&2; exit 1; }
+account="$(id -un)"
+[[ "$account" != root ]]
+unit="$(mktemp)"
+trap 'rm -f "$unit"' EXIT
+cat >"$unit" <<EOF
+[Unit]
+Description=Wheelchair real base and Xbox gamepad service
+After=network.target
+StartLimitIntervalSec=0
+
+[Service]
+Type=simple
+User=$account
+WorkingDirectory=$ROOT
+Environment="NAV_CAR_HARDWARE_PROFILE=$profile"
+Environment=NAV_CAR_DESKTOP_SERVICE=1
+ExecStart=/usr/bin/bash "$ROOT/scripts/run_real_base.sh"
+Restart=always
+RestartSec=2
+KillMode=mixed
+TimeoutStopSec=15
+
+[Install]
+WantedBy=multi-user.target
+EOF
+sudo install -m 0644 "$unit" /etc/systemd/system/nav-car-base.service
+sudo systemctl daemon-reload
+sudo systemctl enable --now nav-car-base.service

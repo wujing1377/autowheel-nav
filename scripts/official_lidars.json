@@ -1,0 +1,20 @@
+{
+  "repository": "https://github.com/Lslidar/Lslidar_ROS2_driver.git",
+  "c16": {
+    "branch": "C16_V4.0",
+    "commit": "c73152cd373f7ce42475401cc4dd14f7c3b38b91",
+    "license": "source branch LICENSE",
+    "source_changes": [
+      "lslidar_driver/src/lslidar_driver_node.cpp: default ROS shutdown handler; nonzero initialization failure",
+      "lslidar_driver/src/input.cpp: stop on ROS shutdown without uncaught signal exception",
+      "lslidar_driver/include/lslidar_driver/lslidar_driver.h and src/lslidar_driver.cpp: join receive workers; synchronous sweep publication to avoid detached worker lifetime errors"
+    ]
+  },
+  "n10": {
+    "branch": "N10_V1.0",
+    "commit": "bef9d813d108c4dde2523b9d20f76e4936016ee0",
+    "license": "no LICENSE file in source branch",
+    "source_changes": ["lslidar_driver/src/lslidar_driver.cc: array delete[] and caller-owned packet buffers, preventing double free on rejected packets"],
+    "adapter": "Raw /scan_left/vendor retained; /scan_left preserves distances, corrects the angular increment and reports unknown per-ray timing (time_increment=0) because vendor arrays are reordered and stamped at sweep end"
+  }
+}

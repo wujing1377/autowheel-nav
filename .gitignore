@@ -1,0 +1,17 @@
+build/
+install/
+log/
+maps/*.pcd
+maps/*.bt
+maps/*.pgm
+maps/*.yaml
+!maps/campus.pgm
+!maps/campus.yaml
+.cache/
+*.swp
+__pycache__/
+*.pyc
+calibration/real_drive.pending.json
+calibration/*.tmp
+firmware/*/build/
+session_*.zip

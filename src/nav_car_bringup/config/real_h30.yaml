@@ -1,0 +1,8 @@
+h30_driver:
+  ros__parameters:
+    use_sim_time: false
+    baud_rate: 460800
+    frame_id: imu_link
+    driver_type: ros_serial
+    imu_topic_ros: /imu/data/vendor
+    imu_topic: /h30/imu_data_extend

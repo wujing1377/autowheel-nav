@@ -1,0 +1,12 @@
+#sensor-canvas { width: 100%; height: 100%; display: block; touch-action: none; cursor: grab; }
+.sensor-empty { position: absolute; inset: 0; display: grid; place-items: center; color: var(--muted); pointer-events: none; }
+.render-info { position: absolute; top: 12px; left: 12px; color: var(--muted); font-size: 12px; padding: 8px; background: #111820dd; border-radius: 7px; pointer-events: none; }
+.sensor-value { margin-top: 10px; font-size: 13px; line-height: 1.6; overflow-wrap: anywhere; }
+.sensor-note { color: var(--muted); font-size: 12px; line-height: 1.7; margin-top: 10px; }
+.sensor-row { padding-top: 12px; font-size: 12px; line-height: 1.7; }
+.sensor-row strong { display: block; font-size: 13px; }
+.sensor-row .bad { color: var(--red); }
+.sensor-row .good { color: var(--accent); }
+.mode-group label { font-size: 13px; padding: 7px; }
+a { color: var(--accent); font-size: 13px; align-self: center; }
+#tf-error { color: var(--red); }

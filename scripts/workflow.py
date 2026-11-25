@@ -1,0 +1,1797 @@
+from datetime import datetime
+import fcntl
+import json
+import math
+import os
+import socket
+import subprocess
+from pathlib import Path
+import threading
+import time
+import uuid
+
+from action_msgs.srv import CancelGoal
+from ament_index_python.packages import get_package_share_directory
+
+from geometry_msgs.msg import PoseWithCovarianceStamped, Twist
+from nav_msgs.msg import Odometry
+from lifecycle_msgs.msg import State, Transition
+from lifecycle_msgs.srv import ChangeState, GetState
+from rcl_interfaces.srv import GetParameters, SetParameters, SetParametersAtomically
+from rclpy.parameter import Parameter
+from rclpy.qos import qos_profile_sensor_data
+from rosgraph_msgs.msg import Clock
+from sensor_msgs.msg import Imu, NavSatFix
+from std_msgs.msg import Bool, Int8, Int32, String
+from std_srvs.srv import SetBool, Trigger
+import yaml
+
+from nav_car_control.drive_feedforward import DriveFeedforward
+from geo_reference import GeoReference
+from h30_calibration import Calibration, H30Serial, planar_fit, stationary_stats, write_json
+from hardware_transport import (SENSOR_PORTS, bridge_command, hardware_settings,
+                                native_serial, require_native_ports, serial_defaults, serial_inventory,
+                                windows_inventory)
+from process_groups import ProcessGroup
+from sensor_probe import BASE_TOPICS, LOCALIZATION_TOPICS, SENSOR_TOPICS, record_command
+from throttle_calibration import angular_complete, combine, completed, linear_complete
+
+
+class Workflow:
+    SCENARIOS = {'campus': {'label': '校园广场', 'spawn': {'x': 24.0, 'y': 3.0, 'yaw': 0.0}}}
+    IMU_ACTIONS = {
+        'imu_stationary': ('setup',),
+        'imu_start_turn': ('ready',),
+        'imu_preview': ('turning',),
+        'imu_apply': ('preview',),
+        'imu_reset': ('ready', 'turning', 'preview'),
+    }
+    DRIVE_ACTIONS = ('drive_lock_map', 'drive_unlock_map', 'drive_undo', 'drive_clear', 'drive_apply', 'drive_stop')
+
+    def __init__(self, cache, hardware=False, links=None):
+        self.hardware = hardware
+        self.environment_lock = None
+        self.links = links or {}
+        if not hardware and (os.environ.get('ROS_DOMAIN_ID') not in ('66', '67', '68') or not os.environ.get('GZ_PARTITION', '').startswith('nav-car-workflow')):
+            raise ValueError('workflow requires isolated ROS_DOMAIN_ID 66/67/68 and GZ_PARTITION nav-car-workflow*')
+        transport = os.environ.get('FASTDDS_BUILTIN_TRANSPORTS')
+        local_udp = (transport == 'UDPv4' and os.environ.get('ROS_AUTOMATIC_DISCOVERY_RANGE') == 'LOCALHOST'
+                     and not os.environ.get('ROS_STATIC_PEERS'))
+        if not hardware and (os.environ.get('RMW_IMPLEMENTATION') != 'rmw_fastrtps_cpp' or (transport != 'SHM' and not local_udp)):
+            raise ValueError('workflow requires local Fast DDS transport; use scripts/run_workflow_dashboard.sh')
+        self.cache = cache
+        self.node = cache.node
+        self.root = Path(__file__).resolve().parents[1]
+        self.lock = threading.RLock()
+        self.busy = False
+        self.closed = False
+        self.session = None
+        self.session_open = False
+        self.action = None
+        self.module = None
+        self._access_urls = []
+        self._access_urls_at = 0.0
+        self.status = 'idle'
+        self.error = ''
+        self.processes = []
+        self.world_processes = {}
+        self.world_dir = None
+        self.world_id = None
+        self.world_status = 'idle'
+        self.scenario = None
+        self.stop_latched = False
+        self.base_connected = False
+        self.base_received = 0.0
+        self.base_state = None
+        self.joy_state = None
+        self.joy_received = 0.
+        self.joy_cal_state = None
+        self.joy_cal_received = 0.0
+        self.trim_state = {'left_pm': 1000, 'right_pm': 1000, 'queried': False}
+        self.hardware_link = None
+        self.sensor_ages = {}
+        self.sensor_status_received = 0.0
+        self.nav_speed = 0.45
+        self.fix = None
+        self.imu = None
+        self.imu_heading_origin = None
+        self.last_pose = None
+        self.fused_pose = None
+        self.hand_push = False
+        self.imu_calibration = None
+        self.drive_calibration = None
+        self.h30_received = 0.0
+        self.geo_alignment = None
+        self.gnss_reference_request = None
+        self.map_reference = None
+        self.odom_received = 0.0
+        self.health_received = 0.0
+        self.cleanup = []
+        self.clock_received = 0.0
+        self.sim_time = 0.0
+        self.pose_received = 0.0
+        self.imu_received = 0.0
+        self.ndt_health = 'waiting'
+        self.ndt_map_state = 'empty'
+        self.navigation_ready = False
+        self.keyframes = 0
+        self.calibration_state = None
+        self.settings = {}
+        self.selected_artifact = None
+        self.saved = False
+        self.pwm = self.node.create_publisher(Twist, '/pwm', 10)
+        self.push = self.node.create_publisher(Twist, '/vehicle/push_cmd', 10)
+        self.initial_pose = self.node.create_publisher(PoseWithCovarianceStamped, '/initialpose', 10)
+        self.events = self.node.create_publisher(String, '/workflow/events', 10)
+        self.cal_arm_pub = self.node.create_publisher(Bool, '/vehicle/calibration_arm', 10)
+        self.clients = {
+            'motor_params': self.node.create_client(
+                SetParameters, '/real_base/set_parameters' if hardware else '/dc_motor/set_parameters'),
+            'motor_get': self.node.create_client(GetParameters, '/real_base/get_parameters') if hardware else None,
+            'gamepad_get': self.node.create_client(GetParameters, '/xbox_gamepad/get_parameters') if hardware else None,
+            'stop': self.node.create_client(SetBool, '/vehicle/stop'),
+            'freeze_map': self.node.create_client(SetBool, '/ndt/freeze_map'),
+            'drive_abort': self.node.create_client(Trigger, '/vehicle/calibration/abort'),
+            'drive_undo': self.node.create_client(Trigger, '/vehicle/calibration/undo'),
+            'drive_clear': self.node.create_client(Trigger, '/vehicle/calibration/clear'),
+            'drive_finish': self.node.create_client(Trigger, '/vehicle/calibration/complete'),
+            'gnss_reference': self.node.create_client(SetParametersAtomically, '/core_ekf/set_parameters_atomically'),
+            'save': self.node.create_client(Trigger, '/ndt/save_map'),
+            'map_state': self.node.create_client(GetState, '/map_server/get_state'),
+            'map_transition': self.node.create_client(ChangeState, '/map_server/change_state'),
+            'nav_speed': self.node.create_client(SetParameters, '/controller_server/set_parameters'),
+            'cancel_pose': self.node.create_client(CancelGoal, '/navigate_to_pose/_action/cancel_goal'),
+            'cancel_path': self.node.create_client(CancelGoal, '/navigate_through_poses/_action/cancel_goal'),
+        }
+        self.subscriptions = [
+            self.node.create_subscription(Clock, '/clock', self.on_clock, qos_profile_sensor_data),
+            self.node.create_subscription(Odometry, '/odom', self.on_odom, 10),
+            self.node.create_subscription(Odometry, '/ekf/odom', self.on_fused_pose, 10),
+            self.node.create_subscription(PoseWithCovarianceStamped, '/ndt/pose_with_covariance', self.on_pose, 10),
+            self.node.create_subscription(Imu, '/imu/data', self.on_imu, qos_profile_sensor_data),
+            self.node.create_subscription(NavSatFix, '/gnss/fix', self.on_fix, qos_profile_sensor_data),
+            self.node.create_subscription(Bool, '/vehicle/stop_latched', self.on_stop, 10),
+            self.node.create_subscription(Bool, '/vehicle/base_connected', self.on_base, 10),
+            self.node.create_subscription(String, '/ndt/health', self.on_health, 10),
+            self.node.create_subscription(String, '/ndt/map_state', self.on_map_state, 10),
+            self.node.create_subscription(Bool, '/nav_car/navigation_ready', self.on_navigation_ready, 10),
+            self.node.create_subscription(Int32, '/ndt/keyframes', self.on_keyframes, 10),
+            self.node.create_subscription(String, '/vehicle/calibration_state', self.on_calibration, 10),
+        ]
+        if hardware:
+            from lslidar_msgs.srv import LslidarControl, MotorControl
+            from yesense_interface.msg import ImuDataTenAxis
+            self.c16_srvs = (LslidarControl, MotorControl)
+            self.clients['c16_laser'] = self.node.create_client(LslidarControl, '/lslidar_control')
+            self.clients['c16_motor'] = self.node.create_client(MotorControl, '/motor_control')
+            self.n10_orders = {
+                '/lslidar_order': self.node.create_publisher(Int8, '/lslidar_order', 10),
+                '/n10_right/lslidar_order': self.node.create_publisher(Int8, '/n10_right/lslidar_order', 10),
+            }
+            self.subscriptions.extend([
+                self.node.create_subscription(String, '/vehicle/motor_state', self.on_base_state, 10),
+                self.node.create_subscription(String, '/vehicle/trim', self.on_trim, 10),
+                self.node.create_subscription(String, '/joy/control_state', self.on_joy_state, 10),
+                self.node.create_subscription(String, '/joy/calibration_state', self.on_joy_cal_state, 10),
+                self.node.create_subscription(String, '/sensors/status', self.on_sensors, 10),
+                self.node.create_subscription(ImuDataTenAxis, '/h30/sensor_10axis',
+                                              self.on_h30, qos_profile_sensor_data),
+            ])
+        self.worker = None
+        self.watchdog = threading.Thread(target=self.monitor, daemon=True)
+        self.watchdog.start()
+
+    def on_clock(self, message):
+        with self.lock:
+            self.sim_time = message.clock.sec + message.clock.nanosec * 1e-9
+            self.clock_received = time.monotonic()
+
+    def on_odom(self, _message):
+        self.odom_received = time.monotonic()
+
+    def on_fused_pose(self, message):
+        if self.hand_push and message.header.frame_id == 'map':
+            pose = message.pose.pose
+            with self.lock:
+                self.fused_pose = [pose.position.x, pose.position.y, self.yaw(pose.orientation)]
+
+    def on_pose(self, message):
+        with self.lock:
+            if message.header.frame_id == 'map':
+                self.pose_received = time.monotonic()
+                self.last_pose = message
+
+    def on_imu(self, message):
+        with self.lock:
+            self.imu_received = time.monotonic()
+            self.imu = message
+
+    def on_h30(self, message):
+        now = time.monotonic()
+        raw = message.mag_raw
+        magnetic = (raw.x, raw.y, raw.z)
+        if not any(magnetic) or not all(map(math.isfinite, magnetic)):
+            return
+        gyro = message.imu_basic.gyro
+        with self.lock:
+            self.h30_received = now
+            if self.imu_calibration:
+                self.imu_calibration.sample(now, (gyro.x, gyro.y, gyro.z), magnetic)
+
+    def on_fix(self, message):
+        with self.lock:
+            self.fix = (message, time.monotonic())
+            client = self.clients['gnss_reference']
+            if (self.geo_alignment is None or self.map_reference or self.gnss_reference_request
+                    or self.fused_pose is None or self.ndt_health != 'healthy'
+                    or time.monotonic() - self.pose_received >= 3.0
+                    or time.monotonic() - self.imu_received >= 3.0 or self.fix_position() is None
+                    or not client.service_is_ready()):
+                return
+            reference = self.geo_alignment.align(message, self.yaw(self.imu.orientation), self.fused_pose)
+            request = SetParametersAtomically.Request(parameters=[
+                Parameter(name, value=value).to_parameter_msg()
+                for name, value in self.gnss_parameters(reference).items()])
+            future = client.call_async(request)
+            self.gnss_reference_request = future
+        future.add_done_callback(lambda done: self.on_gnss_reference(done, reference))
+
+    def on_gnss_reference(self, future, reference):
+        with self.lock:
+            if future is not self.gnss_reference_request:
+                return
+            self.gnss_reference_request = None
+            result = future.result().result
+            if not result.successful:
+                self.error = result.reason
+                return
+            self.map_reference = reference
+        self.emit('gnss_reference', reference=reference)
+
+    @staticmethod
+    def gnss_parameters(reference):
+        params = {'gnss.origin_configured': reference is not None}
+        if reference:
+            for key, config_key in (('latitude', 'origin_latitude'), ('longitude', 'origin_longitude'),
+                                    ('x', 'map_x'), ('y', 'map_y'), ('yaw', 'map_yaw'),
+                                    ('antenna_x', 'antenna_x'), ('antenna_y', 'antenna_y')):
+                params['gnss.' + config_key] = float(reference.get(key, 0.0))
+        return params
+
+    def on_stop(self, message):
+        with self.lock:
+            self.stop_latched = message.data
+
+    def on_base(self, message):
+        with self.lock:
+            self.base_connected = message.data
+            self.base_received = time.monotonic()
+
+    def on_base_state(self, message):
+        with self.lock:
+            self.base_state = message.data
+
+    def on_joy_state(self, message):
+        with self.lock:
+            self.joy_state = message.data
+            self.joy_received = time.monotonic()
+
+    def on_joy_cal_state(self, message):
+        try:
+            data = json.loads(message.data)
+        except (ValueError, TypeError):
+            return
+        with self.lock:
+            self.joy_cal_state = data
+            self.joy_cal_received = time.monotonic()
+
+    def on_trim(self, message):
+        try:
+            data = json.loads(message.data)
+        except (ValueError, TypeError):
+            return
+        if isinstance(data, dict) and 'left_pm' in data and 'right_pm' in data:
+            with self.lock:
+                self.trim_state = data
+
+    def on_sensors(self, message):
+        try:
+            values = json.loads(message.data)
+            ages = {key: values.get(key, {}).get('age_s') for key in ('c16', 'n10', 'n10_right', 'imu', 'gnss')}
+        except (TypeError, KeyError, ValueError):
+            return
+        with self.lock:
+            self.sensor_ages = ages
+            self.sensor_status_received = time.monotonic()
+
+    @staticmethod
+    def yaw(q):
+        return math.atan2(2 * (q.w * q.z + q.x * q.y), 1 - 2 * (q.y * q.y + q.z * q.z))
+
+    def fix_position(self):
+        if self.fix and time.monotonic() - self.fix[1] < 3.0:
+            msg = self.fix[0]
+            if msg.status.status >= 0 and all(map(math.isfinite, (msg.latitude, msg.longitude))):
+                return msg.latitude, msg.longitude
+        return None
+
+    @staticmethod
+    def local_xy(reference, fix):
+        latitude, longitude = reference['latitude'], reference['longitude']
+        scale = math.pi / 180 * 6378137.0
+        east = (fix[1] - longitude) * scale * math.cos(math.radians(latitude))
+        north = (fix[0] - latitude) * scale
+        c, s = math.cos(reference['yaw']), math.sin(reference['yaw'])
+        return (reference['x'] + c * east + s * north,
+                reference['y'] - s * east + c * north)
+
+    @staticmethod
+    def campus_reference(origin):
+        c, s = math.cos(origin['yaw']), math.sin(origin['yaw'])
+        return {'latitude': 32.0, 'longitude': 118.0, 'yaw': origin['yaw'],
+                'x': -c * origin['x'] - s * origin['y'], 'y': s * origin['x'] - c * origin['y'],
+                'antenna_x': 0.15, 'antenna_y': 0.0}
+
+    def gnss_seed(self):
+        if self.map_reference is None:
+            return {'status': 'unreferenced', 'message': '这张地图缺少地理坐标关联'}
+        fix = self.fix_position()
+        if fix is None:
+            return {'status': 'waiting_fix', 'message': '等待有效的 GNSS 定位'}
+        x, y = self.local_xy(self.map_reference, fix)
+        return {'status': 'ready', 'x': x, 'y': y,
+                'antenna_x': self.map_reference.get('antenna_x', 0.0),
+                'antenna_y': self.map_reference.get('antenna_y', 0.0)}
+
+    def base_link_ready(self):
+        return self.base_connected and time.monotonic() - self.base_received < 2.0
+
+    def hardware_blocker(self):
+        config = self.hardware_link
+        if config and config['source'] == 'sensors':
+            return '' if time.monotonic() - self.imu_received < 3.0 and self.sensor_online('c16') else '等待 C16 和 IMU 数据'
+        if config and config['source'] == 'qemu':
+            return 'QEMU 底盘用于通信联调。实车标定、建图和导航需实体底盘。'
+        if config and not config['sensors']:
+            return '当前只连接了底盘。连接实物传感器后可启动任务。'
+        if not self.base_link_ready():
+            return '等待 ESP32 串口握手。'
+        if config and not config.get('track_m'):
+            return '启动任务前需要填写实测轮距。退出环境后可修改。'
+        if time.monotonic() - self.imu_received >= 3.0 or not self.sensor_online('c16'):
+            return '等待 IMU 和 3D 雷达数据。'
+        if config and 'n10_right' in config.get('sensor_ports', {}) and not all(
+                self.sensor_online(key) for key in ('n10', 'n10_right')):
+            return '等待双路二维雷达扫描。'
+        return ''
+
+    def sensor_online(self, key):
+        age = self.sensor_ages.get(key)
+        return isinstance(age, (int, float)) and time.monotonic() - self.sensor_status_received + age < 4.0
+
+    def hardware_inventory(self):
+        try:
+            return {'ports': serial_inventory(), 'native': native_serial(),
+                    'defaults': serial_defaults(), 'error': ''}
+        except (RuntimeError, OSError, ValueError) as error:
+            return {'ports': [], 'error': str(error)}
+
+    def on_health(self, message):
+        with self.lock:
+            self.ndt_health = message.data
+            self.health_received = time.monotonic()
+
+    def on_map_state(self, message):
+        with self.lock:
+            self.ndt_map_state = message.data
+
+    def on_navigation_ready(self, message):
+        with self.lock:
+            self.navigation_ready = message.data
+
+    def on_keyframes(self, message):
+        with self.lock:
+            self.keyframes = message.data
+
+    def on_calibration(self, message):
+        try:
+            value = json.loads(message.data)
+        except (ValueError, TypeError):
+            return
+        with self.lock:
+            if self.module == 'calibration':
+                self.calibration_state = value
+            elif self.drive_calibration and value.get('output_path') == self.drive_calibration['output']:
+                self.calibration_state = value
+
+    def path(self, name):
+        path = (self.root / name).resolve()
+        if not path.is_relative_to(self.root):
+            raise ValueError('artifact path must stay inside the project')
+        return path
+
+    def calibration_summary(self, path):
+        document = json.loads(path.read_text())
+        if document.get('experiment', {}).get('complete') is False:
+            raise ValueError('experiment did not complete')
+        for side in ('left', 'right'):
+            model = DriveFeedforward(path, side=side)
+            if any(not group for group in model.groups.values()):
+                raise ValueError('incomplete wheel calibration: ' + side)
+        metadata_path = path.parent / 'session.json'
+        source = json.loads(metadata_path.read_text()).get('environment', 'simulation') if metadata_path.is_file() else 'simulation'
+        return {'path': str(path.relative_to(self.root)), 'version': document.get('version', 1),
+                'environment': source,
+                'samples': len(document.get('samples', [])),
+                'separate_wheels': 'wheel_curves' in document,
+                'model': document.get('model', ''), 'wheel_curves': document.get('wheel_curves', {})}
+
+    def artifacts(self):
+        calibrations, maps = [], []
+        candidates = list((self.root / 'log/workflow_runs').glob('*/drive.json'))
+        for path in (self.root / 'log/workflow_e2e').glob('wheel-calibration-*/drive.json'):
+            try:
+                if json.loads((path.parent / 'result.json').read_text()).get('passed'):
+                    candidates.append(path)
+            except (OSError, ValueError):
+                continue
+        for path in sorted(candidates, reverse=True):
+            try:
+                calibrations.append(self.calibration_summary(path))
+            except (OSError, ValueError, KeyError, TypeError):
+                continue
+        active_cal = self.root / 'calibration/real_drive.json'
+        if self.hardware and active_cal.is_file():
+            try:
+                summary = self.calibration_summary(active_cal)
+                summary['environment'] = 'hardware'
+                calibrations.insert(0, summary)
+            except (OSError, ValueError, KeyError, TypeError):
+                pass
+        for path in sorted((self.root / 'log/workflow_runs').glob('*/session.json'), reverse=True):
+            try:
+                metadata = json.loads(path.read_text())
+                if metadata.get('map_saved') and all((path.parent / ('map.' + suffix)).stat().st_size > 0
+                                                    for suffix in ('pcd', 'pgm', 'yaml')):
+                    maps.append({'path': str((path.parent / 'map').relative_to(self.root)),
+                                 'calibration': metadata['calibration'], 'origin_world': metadata['origin_world'],
+                                 'label': metadata.get('map_name') or path.parent.name,
+                                 'environment': metadata.get('environment', 'simulation'),
+                                 'scenario': metadata.get('scenario'),
+                                 'geo_reference': metadata.get('geo_reference')})
+            except (OSError, ValueError, KeyError, TypeError):
+                continue
+        return {'calibrations': calibrations, 'maps': maps}
+
+    def experiment_result(self, session):
+        if not session:
+            return None
+        try:
+            path = self.path(session) / 'drive.json'
+            result = json.loads(path.read_text())
+        except (OSError, ValueError):
+            return None
+        if 'experiment' not in result:
+            return None
+        return {
+            **result['experiment'],
+            'samples': [{key: row.get(key) for key in (
+                'kind', 'duty', 'status', 'ending', 'speed_mps', 'angular_speed_radps',
+                'stop_time_s', 'stop_distance_m', 'stop_angle_rad')} for row in result['samples']],
+        }
+
+    def session_page(self):
+        with self.lock:
+            if not self.session_open:
+                return '/setup.html'
+            if self.module == 'imu_calibration':
+                return '/imu-calibration.html'
+            if self.module in ('mapping', 'navigation'):
+                return '/navigation.html'
+            return '/index.html'
+
+    def imu_calibration_ready(self):
+        return (self.world_status == 'running' and 'h30' in self.world_processes
+                and time.monotonic() - self.h30_received < 2.0)
+
+    def snapshot(self):
+        with self.lock:
+            now = time.monotonic()
+            world = {'kind': 'hardware' if self.hardware else 'simulation', 'status': self.world_status,
+                     'id': self.world_id, 'scenarios': self.SCENARIOS, 'links': self.links,
+                     'gui_open': bool(self.world_processes.get('gui') and self.world_processes['gui'].process.poll() is None),
+                     'base_connected': self.base_link_ready() if self.hardware else self.world_status == 'running',
+                     'sensors_fresh': now - self.imu_received < 3.0}
+            blocker = self.hardware_blocker() if self.hardware else ''
+            world['ready'] = self.world_status == 'running' and not blocker
+            if self.hardware:
+                world.update(hardware=self.hardware_link, task_blocker=blocker, base_state=self.base_state,
+                             joy_state=self.joy_state if now - self.joy_received < 2.0 else None,
+                             sensor_links={key: self.sensor_online(key) for key in ('c16', 'n10', 'n10_right', 'imu', 'gnss')},
+                             imu_calibration_ready=self.imu_calibration_ready())
+            payload = {'enabled': True, 'environment': world, 'gnss_seed': self.gnss_seed(),
+                       'saved_map': self.session + '/map' if self.saved and self.module == 'mapping' else None, 'module': self.module, 'status': self.status, 'busy': self.busy,
+                       'error': self.error, 'session': self.session, 'session_open': self.session_open,
+                       'action': self.action, 'saved': self.saved,
+                       'ndt_health': self.ndt_health, 'keyframes': self.keyframes, 'navigation_ready': self.navigation_ready,
+                       'sensors_fresh': (self.hardware or now - self.clock_received < 3.0) and now - self.imu_received < 3.0,
+                       'pose_fresh': now - self.pose_received < 3.0, 'sim_time_s': self.sim_time,
+                       'pose': ([self.last_pose.pose.pose.position.x, self.last_pose.pose.pose.position.y,
+                                 self.yaw(self.last_pose.pose.pose.orientation)]
+                                if self.last_pose else None),
+                       'calibration_state': self.calibration_state, 'cleanup': self.cleanup,
+                       'fused_pose': self.fused_pose,
+                       'hand_push': self.hand_push,
+                       'imu_calibration': self.imu_calibration.snapshot() if self.imu_calibration else None,
+                       'drive_calibration': self.drive_status() if self.drive_calibration else None,
+                       'gnss_tracking': ('off' if self.geo_alignment is None else
+                                         'ready' if self.map_reference and self.fix_position() else 'waiting'),
+                       'geographic_bearing_deg': (
+                           GeoReference.bearing(self.map_reference, self.fused_pose[2])
+                           if self.geo_alignment and self.map_reference and self.fused_pose
+                           and now - self.pose_received < 3.0 and self.ndt_health == 'healthy' else None),
+                       'settings': dict(self.settings), 'selected_artifact': self.selected_artifact,
+                       'experiment_result': self.experiment_result(self.session) if self.module == 'calibration' else None}
+        payload['artifacts'] = self.artifacts()
+        access = self.access_info()
+        payload['access_urls'] = access['urls']
+        payload['access'] = access
+        return payload
+
+    def access_info(self):
+        now = time.monotonic()
+        if now - self._access_urls_at < 2.0 and isinstance(self._access_urls, dict):
+            return dict(self._access_urls)
+        port = ((self.links.get('hardware') if self.hardware else self.links.get('simulation')) or [8080])[0] or 8080
+        urls = []
+        wifi_name = ''
+        wifi_mode = ''
+        try:
+            output = subprocess.run(['ip', '-4', '-o', 'addr', 'show', 'up'],
+                                    check=True, capture_output=True, text=True, timeout=1.0).stdout
+            candidates = []
+            for line in output.splitlines():
+                parts = line.split()
+                if len(parts) >= 4 and parts[2] == 'inet':
+                    iface, cidr = parts[1], parts[3]
+                    ip = cidr.split('/')[0]
+                    if ip.startswith(('127.', '169.254.')) or cidr.endswith('/32'):
+                        continue
+                    priority = 0 if iface.startswith(('wl', 'wlan', 'ap')) else 1
+                    candidates.append((priority, iface, ip))
+            candidates.sort()
+            urls = [f'http://{ip}:{port}' for _, _, ip in candidates]
+        except (OSError, subprocess.SubprocessError):
+            pass
+        try:
+            nm = subprocess.run(['nmcli', '-t', '-f', 'NAME,TYPE', 'connection', 'show', '--active'],
+                                check=True, capture_output=True, text=True, timeout=1.0).stdout
+            for line in nm.splitlines():
+                if ':802-11-wireless' in line:
+                    conn = line.split(':', 1)[0]
+                    info = subprocess.run(
+                        ['nmcli', '-t', '-g', '802-11-wireless.ssid,802-11-wireless.mode', 'connection', 'show', conn],
+                        check=True, capture_output=True, text=True, timeout=1.0).stdout.splitlines()
+                    wifi_name = info[0].strip() if len(info) >= 1 and info[0].strip() else conn
+                    wifi_mode = info[1].strip() if len(info) >= 2 else ''
+                    break
+        except (OSError, subprocess.SubprocessError):
+            pass
+        result = {'urls': urls, 'url': urls[0] if urls else '', 'ssid': wifi_name, 'mode': wifi_mode}
+        self._access_urls = result
+        self._access_urls_at = now
+        return dict(result)
+
+    def emit(self, name, **details):
+        with self.lock:
+            event = {'event': name, 'sim_time_s': self.sim_time, 'wall_time': datetime.now().isoformat(), **details}
+            self.events.publish(String(data=json.dumps(event)))
+            if self.session:
+                with (self.path(self.session) / 'events.jsonl').open('a') as handle:
+                    handle.write(json.dumps(event) + '\n')
+
+    def wait(self, predicate, timeout, label):
+        deadline = time.monotonic() + timeout
+        while not predicate():
+            if self.closed:
+                raise RuntimeError('workflow is closing')
+            for name, process in (*self.processes, *((n, p) for n, p in self.world_processes.items() if n != 'gui')):
+                if process.process.poll() is not None:
+                    raise RuntimeError(name + ' exited during ' + label)
+            if time.monotonic() >= deadline:
+                raise RuntimeError('timeout: ' + label)
+            time.sleep(.05)
+
+    def request_service(self, name, request, timeout):
+        client = self.clients[name]
+        if not client.wait_for_service(timeout_sec=min(timeout, 5.0)):
+            raise RuntimeError(name + ' service unavailable')
+        future = client.call_async(request)
+        deadline = time.monotonic() + timeout
+        while not future.done():
+            if time.monotonic() >= deadline:
+                raise RuntimeError(name + ' service response timed out')
+            time.sleep(.02)
+        return future.result()
+
+    def service(self, name, value=None, timeout=10.0):
+        request = Trigger.Request() if value is None else SetBool.Request(data=value)
+        response = self.request_service(name, request, timeout)
+        if response is None or not response.success:
+            raise RuntimeError(name + ': ' + (response.message if response else 'no response'))
+        return response.message
+
+    def stop_stage(self):
+        imu_session = self.module == 'imu_calibration'
+        drive_session = self.module == 'drive_calibration'
+        if not self.processes and not (self.module == 'manual' and self.status == 'running'):
+            with self.lock:
+                if imu_session:
+                    self.imu_calibration = None
+                    self.session_open = False
+                self.status = 'idle'
+            return
+        results = []
+        try:
+            if drive_session:
+                self.cal_arm_pub.publish(Bool(data=False))
+                if self.drive_running() and self.clients['drive_abort'].service_is_ready():
+                    self.service('drive_abort', timeout=3.0)
+                    time.sleep(1.)
+            if not self.hand_push and not imu_session and not drive_session:
+                self.pwm.publish(Twist())
+                self.push.publish(Twist())
+                self.service('stop', True, timeout=3.0)
+            self.emit('stage_stopping')
+        except Exception as error:
+            results.append({'component': 'task brake', 'error': str(error)})
+        remaining = []
+        for name, process in reversed(self.processes):
+            try:
+                result = process.stop(grace=30.0 if name == 'bag' else 15.0)
+                results.append({'component': name, **result})
+            except Exception as error:
+                remaining.append((name, process))
+                results.append({'component': name, 'error': str(error)})
+        self.processes = list(reversed(remaining))
+        with self.lock:
+            self.cleanup = results
+            self.status = 'idle'
+            self.pose_received = 0.0
+            self.navigation_ready = False
+            self.last_pose = self.map_reference = None
+            self.fused_pose = None
+            self.hand_push = False
+            if imu_session:
+                self.imu_calibration = None
+                self.session_open = bool(remaining)
+            if drive_session:
+                self.drive_calibration = None
+                self.session_open = bool(remaining)
+            self.geo_alignment = self.gnss_reference_request = None
+        self.cache.clear()
+        if remaining:
+            raise RuntimeError('owned session processes still alive; cannot start another module')
+
+    def start_process(self, command, name, environment):
+        process = ProcessGroup(command, self.root, self.path(self.session) / (name + '.log'), environment)
+        self.processes.append((name, process))
+
+    def start_world_process(self, command, name, environment=None, stop_through_stdin=False):
+        if name in self.world_processes:
+            self.world_processes[name].stop(grace=5.0)
+            del self.world_processes[name]
+        env = environment or {**os.environ, 'ROS_LOG_DIR': str(self.world_dir / 'ros')}
+        self.world_processes[name] = ProcessGroup(command, self.root, self.world_dir / (name + '.log'), env,
+                                                  stop_through_stdin=stop_through_stdin)
+
+    def open_gazebo(self):
+        if self.hardware or self.world_status not in ('starting', 'running'):
+            raise RuntimeError('请先启动仿真')
+        gui = self.world_processes.get('gui')
+        if gui and gui.process.poll() is None:
+            return
+        config = Path(get_package_share_directory('nav_car_gazebo')) / 'config/gui.config'
+        env = {**os.environ, 'ROS_LOG_DIR': str(self.world_dir / 'ros')}
+        # WSL's D3D12 GUI context can crash independently from GPU LiDAR rendering.
+        if Path('/mnt/wslg').is_dir():
+            env.update(GALLIUM_DRIVER='llvmpipe', LIBGL_ALWAYS_SOFTWARE='1')
+        elif os.environ.get('NAV_CAR_DESKTOP_SERVICE') == '1':
+            desktop = subprocess.run(['systemctl', '--user', 'show-environment'],
+                                     check=True, capture_output=True, text=True, timeout=3)
+            for line in desktop.stdout.splitlines():
+                name, _, value = line.partition('=')
+                if name in {'DISPLAY', 'WAYLAND_DISPLAY', 'XAUTHORITY', 'DBUS_SESSION_BUS_ADDRESS'}:
+                    env[name] = value
+            if not env.get('DISPLAY'):
+                raise RuntimeError('请先登录工控机桌面，再打开 Gazebo 窗口')
+        self.start_world_process(['gz', 'sim', '-g', '--gui-config', str(config)], 'gui', env)
+
+    def start_hardware(self, config, environment):
+        if config and config['source'] == 'sensors':
+            self.start_hardware_sensors(config['sensor_ports'], environment)
+            return
+        base_exists = bool(self.node.get_publishers_info_by_topic('/vehicle/base_connected'))
+        args = ['ros2', 'run', 'nav_car_control', 'real_base', '--ros-args']
+        profile = os.environ.get('NAV_CAR_REAL_BASE_CONFIG')
+        if profile:
+            args.extend(['--params-file', profile])
+
+        if config is None:
+            # Keep the command-line profile usable for existing deployments.
+            if not self.node.get_publishers_info_by_topic('/sensors/status'):
+                self.start_sensor_nodes(environment)
+            if not base_exists:
+                self.start_world_process(args, 'base', environment)
+            return
+
+        source, host, port = (config[key] for key in ('source', 'host', 'port'))
+        if base_exists:
+            if source != 'tcp':
+                raise RuntimeError('已有 ROS 底盘节点在运行，请使用已有 TCP 桥或先停止该节点')
+            actual = self.hardware_parameters('host', 'port', 'track_m')
+            if (actual[0].string_value, actual[1].integer_value) != (host, port):
+                raise RuntimeError('已有 ROS 底盘节点使用其他 TCP 地址')
+            if 'track_m' in config and actual[2].double_value != config['track_m']:
+                raise RuntimeError('已有 ROS 底盘节点使用其他轮距')
+        else:
+            if source == 'usb':
+                serial = config['serial_port']
+                if native_serial():
+                    require_native_ports([serial])
+                    args.extend(['-p', f'serial_port:={serial}', '-p', 'serial_startup_delay:=2.0'])
+                else:
+                    if serial not in windows_inventory():
+                        raise RuntimeError('所选 ESP32 COM 口已断开，请刷新端口列表')
+                    command = bridge_command(self.root, 'win_base_bridge.ps1',
+                                             '-Port', serial, '-TcpPort', str(port))
+                    self.start_world_process(command, 'base-bridge', environment, stop_through_stdin=True)
+            elif source == 'qemu':
+                command = ['bash', str(self.root / 'scripts/run_base_qemu.sh'), str(self.world_dir), str(port)]
+                self.start_world_process(command, 'qemu', environment)
+                args.extend(['-p', 'serial_startup_delay:=2.0'])
+            args.extend(['-p', f'host:={host}', '-p', f'port:={port}'])
+            if 'track_m' in config:
+                args.extend(['-p', f"track_m:={config['track_m']}"])
+            self.start_world_process(args, 'base', environment)
+
+        try:
+            self.wait(self.base_link_ready, 100.0 if source == 'qemu' else 12.0, 'ESP32 握手')
+        except RuntimeError as error:
+            raise RuntimeError(f'{error}。联调日志在 {self.world_dir.relative_to(self.root)}') from error
+        if source != 'qemu':
+            track = self.hardware_parameters('track_m')[0].double_value
+            with self.lock:
+                self.hardware_link = {**config, 'track_m': track if math.isfinite(track) and track > 0 else None}
+        if config['sensors']:
+            self.start_hardware_sensors(config['sensor_ports'], environment)
+
+    def hardware_parameters(self, *names):
+        response = self.request_service('motor_get', GetParameters.Request(names=list(names)), 6.0)
+        if response is None or len(response.values) != len(names):
+            raise RuntimeError('无法读取 ROS 底盘配置')
+        return response.values
+
+    def n10_order_topics(self):
+        ports = (self.hardware_link or {}).get('sensor_ports')
+        if ports is None:
+            return ['/lslidar_order']
+        return [topic for key, topic in (('n10', '/lslidar_order'), ('n10_right', '/n10_right/lslidar_order')) if key in ports]
+
+    def enable_c16(self, optional=False):
+        params = yaml.safe_load((self.root / 'src/nav_car_bringup/config/real_c16.yaml').read_text())['c16_driver']['ros__parameters']
+        device_ip, msop_port, difop_port = params['device_ip'], int(params['msop_port']), int(params['difop_port'])
+        with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as msop:
+            msop.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+            msop.bind(('', msop_port))
+            msop.settimeout(0.35)
+            try:
+                if msop.recv(1212)[:2] == b'\xff\xee':
+                    return
+            except TimeoutError:
+                pass
+            with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as difop:
+                difop.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+                difop.bind(('', difop_port))
+                difop.settimeout(3.0)
+                try:
+                    packet = difop.recv(1206)
+                except TimeoutError:
+                    if optional:
+                        return
+                    raise
+            if len(packet) != 1206 or packet[:4] != b'\xa5\xff\x00\x5a':
+                raise RuntimeError('C16 DIFOP 数据包无效')
+            command = bytearray(packet)
+            command[0:8] = b'\xaa\x00\xff\x11\x22\x22\xaa\xaa'
+            command[41] = 0x00
+            if command[1196] == 0x03 or (command[1196] == 0x02 and command[1197] >> 4 == 8):
+                command[8:10] = b'\x02\x58'
+                command[45] = 0x00
+            else:
+                if command[1198] != 0x07 and (command[1198] & 0x0F) != 4:
+                    raise RuntimeError('未知 C16 FPGA 版本')
+                command[50] = 0xBB
+            msop.sendto(command, (device_ip, msop_port))
+            msop.settimeout(15.0)
+            while msop.recv(1212)[:2] != b'\xff\xee':
+                pass
+
+    def enable_n10(self):
+        for topic in self.n10_order_topics():
+            pub = self.n10_orders[topic]
+            self.wait(lambda p=pub: p.get_subscription_count() > 0, 15.0, 'N10 控制订阅')
+            pub.publish(Int8(data=1))
+
+    def disable_lidars(self):
+        lslidar_control, motor_control = self.c16_srvs
+        for topic in self.n10_order_topics():
+            pub = self.n10_orders[topic]
+            if pub.get_subscription_count() == 0:
+                raise RuntimeError(topic + ' 无订阅者')
+            pub.publish(Int8(data=0))
+        if not self.sensor_online('c16'):
+            return
+        if not self.request_service('c16_laser', lslidar_control.Request(laser_control=0), 5.0).result:
+            raise RuntimeError('C16 关闭激光失败')
+        time.sleep(2.0)
+        if not self.request_service('c16_motor', motor_control.Request(motor_control=0), 5.0).result:
+            raise RuntimeError('C16 停转电机失败')
+
+    def start_sensor_nodes(self, environment, ports=None):
+        command = ['bash', str(self.root / 'scripts/run_real_sensors.sh'), 'rviz:=false', 'web:=false']
+        separate_h30 = native_serial() and (self.hardware_link or {}).get('source') == 'sensors'
+        if ports is not None:
+            command.extend(f'{key}_enabled:={str(key in ports).lower()}' for key in ('n10', 'gnss'))
+            if native_serial():
+                command.extend(f'{key}_device:={port}' for key, port in ports.items())
+        if separate_h30:
+            command.append('h30_enabled:=false')
+            self.start_h30(ports['imu'], environment)
+        self.enable_c16(optional=separate_h30)
+        self.start_world_process(command, 'sensors', environment)
+        self.enable_n10()
+
+    def start_h30(self, port, environment=None):
+        self.start_world_process(['bash', str(self.root / 'scripts/run_official_sensor.sh'), 'h30', port],
+                                 'h30', environment)
+
+    def start_hardware_sensors(self, ports, environment):
+        if native_serial():
+            require_native_ports(ports.values())
+            if self.node.get_publishers_info_by_topic('/sensors/status'):
+                raise RuntimeError('实物传感器已运行，请先关闭已有进程')
+            self.start_sensor_nodes(environment, ports)
+            return
+        defaults = {key: SENSOR_PORTS[key] for key in ports}
+        if self.node.get_publishers_info_by_topic('/sensors/status'):
+            if ports != defaults or ports.keys() != SENSOR_PORTS.keys():
+                raise RuntimeError('实物传感器已运行，请在已有传感器进程中修改串口')
+            return
+        bridge_ports = {'n10': 17003, 'imu': 17004, 'gnss': 17005}
+        listeners = windows_inventory(listeners=True)
+        if listeners:
+            if listeners != {bridge_ports[key] for key in ports}:
+                raise RuntimeError('部分实物传感器 TCP 端口 17003–17005 已被占用')
+            if ports != defaults:
+                raise RuntimeError('传感器 TCP 桥已运行，请先关闭它再修改串口')
+        else:
+            present = set(windows_inventory())
+            missing = set(ports.values()) - present
+            if missing:
+                raise RuntimeError('以下传感器 COM 口不可用：' + '、'.join(sorted(missing)))
+            command = bridge_command(self.root, 'win_sensor_bridge.ps1',
+                                     '-N10Port', ports.get('n10', '-'), '-ImuPort', ports['imu'],
+                                     '-GnssPort', ports.get('gnss', '-'))
+            self.start_world_process(command, 'sensor-bridge', environment, stop_through_stdin=True)
+        self.start_sensor_nodes(environment, ports)
+
+    def claim_environment(self):
+        if os.environ.get('NAV_CAR_DESKTOP_SERVICE') != '1':
+            return
+        lock = (self.root / 'log/workflow_dashboard/environment.lock').open('a')
+        try:
+            fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except BlockingIOError as error:
+            lock.close()
+            raise RuntimeError('另一个硬件或仿真环境正在运行，请先退出。') from error
+        self.environment_lock = lock
+
+    def start_environment(self, scenario, gui=True, hardware=None):
+        if self.world_status == 'error':
+            self.stop_environment()
+        if not self.hardware and time.monotonic() - self.clock_received < 3.0:
+            raise RuntimeError('此 ROS 域已有仿真在运行')
+        self.claim_environment()
+        with self.lock:
+            self.world_status = 'starting'
+            self.world_id = uuid.uuid4().hex[:8]
+            self.scenario = scenario if not self.hardware else None
+            self.hardware_link = hardware
+        self.world_dir = self.root / 'log/workflow_environments' / self.world_id
+        self.world_dir.mkdir(parents=True, exist_ok=False)
+        environment = {**os.environ, 'ROS_LOG_DIR': str(self.world_dir / 'ros')}
+        if self.hardware:
+            self.start_hardware(hardware, environment)
+        else:
+            environment.update(NAV_CAR_KINEMATIC='0', NAV_CAR_URDF_OUTPUT=str(self.world_dir / 'robot.urdf'),
+                NAV_CAR_GZ_HEADLESS='1' if os.environ.get('NAV_CAR_DESKTOP_SERVICE') == '1' else '0',
+                GZ_SIM_SYSTEM_PLUGIN_PATH=str(self.root / 'install/nav_car_gazebo/lib') + ':' +
+                                        environment.get('GZ_SIM_SYSTEM_PLUGIN_PATH', ''))
+            origin = self.SCENARIOS[scenario]['spawn']
+            self.start_world_process(['ros2', 'launch', 'nav_car_gazebo', 'sim.launch.py',
+                                      'gazebo_gui:=false', *[f'spawn_{k}:={v}' for k, v in origin.items()]],
+                                     'gazebo', environment)
+            self.wait(lambda: time.monotonic() - self.clock_received < 3.0 and
+                              time.monotonic() - self.imu_received < 3.0, 100.0, 'Gazebo sensors')
+            self.imu_heading_origin = self.yaw(self.imu.orientation)
+            if gui:
+                self.open_gazebo()
+        with self.lock:
+            self.world_status = 'running'
+
+    def stop_environment(self):
+        failure = None
+        if self.processes or self.imu_calibration or (self.module == 'manual' and self.status == 'running'):
+            try:
+                self.stop_stage()
+            except Exception as error:
+                failure = error
+        sensors = self.world_processes.get('sensors')
+        if self.hardware and self.world_status == 'running' and sensors and sensors.process.poll() is None:
+            self.disable_lidars()
+        for name, process in reversed(list(self.world_processes.items())):
+            try:
+                process.stop(grace=15.0)
+                del self.world_processes[name]
+            except Exception as error:
+                failure = error
+        with self.lock:
+            self.world_status = 'error' if failure else 'idle'
+            self.world_id = self.world_id if failure else None
+            self.clock_received = self.imu_received = 0.0
+            self.h30_received = 0.0
+            self.sim_time = 0.0
+            self.fix = self.imu = None
+            self.imu_heading_origin = None
+            self.base_connected = False
+            self.base_received = 0.0
+            self.base_state = None
+            self.sensor_ages = {}
+            self.sensor_status_received = 0.0
+            if not failure:
+                self.hardware_link = None
+                self.session_open = False
+        self.cache.clear()
+        if failure:
+            raise failure
+        if self.environment_lock is not None:
+            self.environment_lock.close()
+            self.environment_lock = None
+
+    def mapping_reference(self):
+        if self.hardware:
+            return None
+        fix = self.fix_position()
+        if fix is None or self.imu is None or self.imu_heading_origin is None:
+            return None
+        heading = self.SCENARIOS[self.scenario]['spawn']['yaw'] + self.yaw(self.imu.orientation) - self.imu_heading_origin
+        return {'latitude': fix[0], 'longitude': fix[1], 'yaw': heading, 'x': 0.15, 'y': 0.0,
+                'antenna_x': 0.15, 'antenna_y': 0.0}
+
+    def activate_map_server(self):
+        self.wait(lambda: self.clients['map_state'].service_is_ready()
+                  and self.clients['map_transition'].service_is_ready(), 35.0, '地图服务连接')
+        deadline = time.monotonic() + 40.0
+        while time.monotonic() < deadline:
+            if self.closed:
+                raise RuntimeError('工作台正在关闭')
+            try:
+                result = self.request_service('map_state', GetState.Request(), 5.0)
+                current = result.current_state.id
+                if current == State.PRIMARY_STATE_ACTIVE:
+                    self.wait(lambda: self.cache.snapshot() is not None, 10.0, '地图发布')
+                    return
+                transitions = {State.PRIMARY_STATE_UNCONFIGURED: Transition.TRANSITION_CONFIGURE,
+                               State.PRIMARY_STATE_INACTIVE: Transition.TRANSITION_ACTIVATE}
+                if current in transitions:
+                    self.request_service('map_transition', ChangeState.Request(
+                        transition=Transition(id=transitions[current])), 6.0)
+            except RuntimeError:
+                pass
+            time.sleep(0.25)
+        raise RuntimeError('地图服务未完成加载和激活')
+
+    def wait_for_localization_input(self):
+        self.wait(lambda: self.health_received > 0.0 and time.monotonic() - self.odom_received < 2.0,
+                  35.0, '等待定位器和里程计就绪')
+
+    def seed_handoff(self, pose):
+        pose.header.stamp = self.node.get_clock().now().to_msg()
+        self.initial_pose.publish(pose)
+        self.wait(lambda: self.ndt_health in ('initializing', 'healthy'), 15.0, '确认初始位姿已接收')
+
+    def start_stage(self, module, selected, experiment=None, settings=None, handoff=False, hand_push=False,
+                    drive_session=False):
+        settings = experiment if module == 'calibration' else settings
+        artifacts = self.artifacts()
+        calibration = ''
+        map_base = None
+        origin = self.SCENARIOS[self.scenario]['spawn'] if self.scenario else {'x': 0.0, 'y': 0.0, 'yaw': 0.0}
+        reference = None
+        pose = self.last_pose if handoff and time.monotonic() - self.pose_received < 3.0 else None
+        previous_stop = self.stop_latched
+        self.odom_received = 0.0
+        previous_stage = bool(self.processes)
+        if handoff and pose is None:
+            raise RuntimeError('当前建图位姿不可用，请载入地图后重新定位')
+        if module == 'mapping' and not hand_push:
+            valid = {row['path'] for row in artifacts['calibrations']}
+            if selected not in valid:
+                raise ValueError('choose a completed calibration before mapping')
+            calibration = selected
+        elif module == 'navigation':
+            row = next((item for item in artifacts['maps'] if item['path'] == selected), None)
+            if row is None:
+                raise ValueError('choose a saved workflow map before navigation')
+            map_base, calibration, origin = row['path'], row['calibration'], row['origin_world']
+            self.calibration_summary(self.path(calibration))
+            reference = row['geo_reference']
+            if reference is None and 'geo_reference' not in json.loads((self.path(map_base).parent / 'session.json').read_text()):
+                if row['environment'] == 'simulation':
+                    reference = self.campus_reference(origin)
+        self.stop_stage()
+        self.odom_received = self.health_received = 0.0
+        if module == 'mapping' and not hand_push:
+            reference = self.mapping_reference()
+        geo_alignment = None
+        if hand_push and 'gnss' in (self.hardware_link or {}).get('sensor_ports', {}):
+            extrinsics = yaml.safe_load((self.root / 'src/nav_car_bringup/config/real_sensors.yaml').read_text())['extrinsics']
+            geo_alignment = GeoReference(extrinsics, self.imu_north_reference())
+        self.cache.clear()
+        run = self.root / 'log/workflow_runs' / (datetime.now().strftime('%Y%m%d-%H%M%S-') + module + '-' + uuid.uuid4().hex[:6])
+        run.mkdir(parents=True, exist_ok=False)
+        metadata = {'module': module, 'calibration': calibration, 'map': map_base,
+                    'origin_world': origin, 'map_saved': False, 'settings': settings,
+                    'environment': 'hardware' if self.hardware else 'simulation',
+                    'scenario': self.scenario, 'geo_reference': reference, 'world_id': self.world_id}
+        if drive_session:
+            metadata['module'] = 'drive_calibration'
+        elif hand_push:
+            metadata['hand_push'] = True
+            metadata['gnss_enabled'] = geo_alignment is not None
+        if self.hardware:
+            metadata['sensors'] = list((self.hardware_link or {}).get('sensor_ports', {}))
+        (run / 'session.json').write_text(json.dumps(metadata, indent=2) + '\n')
+        with self.lock:
+            self.session = str(run.relative_to(self.root))
+            self.module, self.status = metadata['module'], 'starting'
+            self.drive_calibration = ({'phase': None, 'output': None, 'linear': None, 'angular': None,
+                                       'estimated': False, 'applied': False,
+                                       'settings': self.drive_settings({}, self.default_sprint_duty())} if drive_session else None)
+            self.hand_push = hand_push
+            self.geo_alignment = geo_alignment
+            self.fused_pose = None
+            self.settings = dict(settings)
+            self.selected_artifact = selected or None
+            self.error, self.saved = '', False
+            self.pose_received = 0.0
+            self.map_reference = reference
+            self.ndt_health, self.ndt_map_state, self.keyframes, self.calibration_state = 'waiting', 'empty', 0, None
+            self.navigation_ready = False
+        environment = dict(os.environ)
+        environment['ROS_LOG_DIR'] = str(run / 'ros')
+        environment['NAV_CAR_KINEMATIC'] = '0'
+        environment['NAV_CAR_URDF_OUTPUT'] = str(run / 'nav_car.urdf')
+        environment['GZ_SIM_SYSTEM_PLUGIN_PATH'] = str(self.root / 'install/nav_car_gazebo/lib') + ':' + environment.get('GZ_SIM_SYSTEM_PLUGIN_PATH', '')
+        topics = ['/clock', '/imu/data', '/gnss/fix', '/lidar_16/filtered_points', '/scan_left', '/scan_right',
+                  '/scan_nav', '/ndt/pose_with_covariance', '/ndt/health', '/ndt/keyframes', '/ndt/map_state',
+                  '/ndt/map_save_status', '/ndt/initial_alignment', '/nav_car/navigation_ready', '/ekf/pose_with_covariance', '/ekf/odom', '/ekf/twist_with_covariance',
+                  '/odom', '/open_loop/twist', '/diagnostics', '/tf', '/tf_static', '/pwm', '/cmd_vel',
+                  '/cmd_vel_nav', '/joy/cmd_vel', '/joy/raw_wheels', '/joy/calibration_state',
+                  '/duty/left', '/duty/right', '/brake/left', '/brake/right', '/hand_push',
+                  '/vehicle/push_cmd', '/vehicle/hand_push_enabled', '/vehicle/motor_state', '/vehicle/stop_latched',
+                  '/vehicle/calibration_state', '/vehicle/calibration_arm', '/vehicle/trim', '/initialpose',
+                  '/ndt/initialization_progress',
+                  '/web/goal_pose', '/web/waypoints', '/web/manual_control', '/web/cancel_navigation',
+                  '/web/navigation_status', '/plan', '/local_plan', '/workflow/events', '/workflow/ground_truth',
+                  '/navigate_to_pose/_action/status', '/navigate_through_poses/_action/status',
+                  '/collision_monitor_state', '/ndt/transform_probability',
+                  '/ndt/nearest_voxel_transformation_likelihood', '/ndt/execution_time_ms']
+        clock_args = [] if self.hardware else ['--use-sim-time']
+        ros_clock = 'false' if self.hardware else 'true'
+        if self.hardware:
+            topics.extend((*SENSOR_TOPICS, *BASE_TOPICS))
+        self.start_process(record_command(run / 'bag', topics, (*clock_args, '--include-hidden-topics')),
+                           'bag', environment)
+        base = self.path(map_base) if map_base else run / 'map'
+        (run / 'ekf_map_origin.yaml').write_text(yaml.safe_dump(
+            {'core_ekf': {'ros__parameters': self.gnss_parameters(reference)}}))
+        if not hand_push and (not self.hardware or calibration):
+            response = self.request_service('motor_params', SetParameters.Request(parameters=[
+                Parameter('calibration_file', value=str(self.path(calibration)) if calibration else '').to_parameter_msg()
+            ]), 8.0)
+            if not response or not response.results:
+                raise RuntimeError('底盘标定服务无响应')
+            if not response.results[0].successful:
+                raise RuntimeError(response.results[0].reason or '无法加载车辆标定')
+        launch_settings = []
+        use_nav = module != 'calibration' and not hand_push
+        if use_nav:
+            template = Path(get_package_share_directory('nav_car_bringup')) / 'config/nav2_params.yaml'
+            nav_params = yaml.safe_load(template.read_text())
+            nav_params['controller_server']['ros__parameters']['FollowPath']['desired_linear_vel'] = settings['nav_speed_mps']
+            if self.hardware:
+                ports = (self.hardware_link or {}).get('sensor_ports', {})
+                local = nav_params['local_costmap']['local_costmap']['ros__parameters']
+                glob = nav_params['global_costmap']['global_costmap']['ros__parameters']
+                collision = nav_params['collision_monitor']['ros__parameters']
+                for layer in (local['obstacle_layer'], glob['obstacle_layer']):
+                    if 'scan_left' in layer:
+                        layer['scan_left']['topic'] = '/scan_left/self_filtered'
+                    if 'scan_right' in layer:
+                        layer['scan_right']['topic'] = '/scan_right/self_filtered'
+                collision['scan_left']['topic'] = '/scan_left/self_filtered'
+                collision['scan_right']['topic'] = '/scan_right/self_filtered'
+                disabled = []
+                if 'n10' not in ports:
+                    disabled.append('scan_left')
+                if 'n10_right' not in ports:
+                    disabled.append('scan_right')
+                if disabled:
+                    for layer in (local['obstacle_layer'], glob['obstacle_layer']):
+                        sources = [s for s in layer['observation_sources'].split() if s not in disabled]
+                        layer['observation_sources'] = ' '.join(sources)
+                    collision['observation_sources'] = [s for s in collision['observation_sources'] if s not in disabled]
+            config_file = run / 'nav2_params.yaml'
+            config_file.write_text(yaml.safe_dump(nav_params, sort_keys=False))
+            launch_settings.append(f'nav_params_file:={config_file}')
+        if module == 'mapping':
+            launch_settings.extend(f'{key}:={settings[key]}' for key in ('grid_min_obstacle_height', 'grid_max_obstacle_height'))
+        if self.hardware:
+            ports = (self.hardware_link or {}).get('sensor_ports', {})
+            launch_settings.append('pointcloud_input:=/lidar_16/points/self_filtered')
+            launch_settings.append(f"ekf_gnss:={str('gnss' in ports).lower()}")
+        if hand_push:
+            launch_settings.extend([f'ekf_gnss:={str(geo_alignment is not None).lower()}', 'ekf_open_loop:=false'])
+        self.start_process(['ros2', 'launch', 'nav_car_bringup', 'bringup.launch.py',
+            'mode:=' + ('localization' if module == 'navigation' else module),
+            'use_nav:=' + str(use_nav).lower(), 'use_rviz:=false', 'start_sim:=false',
+            'use_sim_time:=' + ros_clock,
+            'use_octomap:=' + str(module == 'calibration' and not hand_push).lower(),
+            'use_map_server:=' + str(module == 'navigation').lower(), 'manage_saved_map:=false',
+            'autosave_interval:=0.0',
+            'spawn_x:=' + str(origin['x']), 'spawn_y:=' + str(origin['y']), 'spawn_yaw:=' + str(origin['yaw']),
+            'map_path:=' + str(base) + '.pcd', 'grid_path:=' + str(base), 'grid_yaml:=' + str(base) + '.yaml',
+            'ekf_config:=' + str(run / 'ekf_map_origin.yaml'), *launch_settings,
+            *(['calibration:=' + str(self.path(calibration))] if calibration else [])], 'launch', environment)
+        if module == 'navigation':
+            self.activate_map_server()
+            self.wait_for_localization_input()
+        else:
+            self.wait(lambda: self.ndt_health == 'healthy' and time.monotonic() - self.pose_received < 3.0,
+                      60.0, 'local map seed')
+        if use_nav:
+            self.start_process(['ros2', 'run', 'nav_car_control', 'web_navigation', '--ros-args',
+                '-p', 'use_sim_time:=' + ros_clock, '-p', 'require_navigation_ready:=true',
+                '-p', 'require_known_goal:=' + str(module == 'mapping').lower()],
+                'navigation', environment)
+        if module == 'calibration' and not hand_push:
+            hardware_settings = []
+            if self.hardware:
+                response = self.request_service('motor_get', GetParameters.Request(names=['track_m']), 6.0)
+                track = response.values[0].double_value if response and response.values else 0.0
+                if not math.isfinite(track) or track <= 0.0:
+                    raise RuntimeError('请先在底盘参数文件中配置实测轮距 track_m')
+                hardware_settings = ['-p', 'simulated:=false', '-p', f'wheel_track:={track}']
+            self.start_process(['ros2', 'run', 'nav_car_control', 'drive_calibrator', '--ros-args',
+                '-p', 'use_sim_time:=' + ros_clock, '-p', 'exit_on_done:=false',
+                '-p', 'output_path:=' + str(run / 'drive.json'),
+                *hardware_settings,
+                *[arg for key, value in (experiment or {}).items() for arg in ('-p', f'{key}:={value}')]],
+                'calibrator', environment)
+            self.wait(lambda: self.calibration_state is not None, 20.0, 'calibration interface')
+        elif drive_session:
+            response = self.request_service('motor_get', GetParameters.Request(names=['track_m']), 6.0)
+            track = response.values[0].double_value if response and response.values else 0.0
+            if not math.isfinite(track) or track <= 0.0:
+                raise RuntimeError('请先在底盘参数文件中配置实测轮距 track_m')
+            output = str(run / 'manual_drive.json')
+            with self.lock:
+                self.drive_calibration['output'] = output
+            self.start_process(['ros2', 'run', 'nav_car_control', 'drive_calibrator', '--ros-args',
+                '-p', 'use_sim_time:=false', '-p', 'exit_on_done:=false',
+                '-p', 'simulated:=false', '-p', 'workbench_phase:=manual',
+                '-p', f'wheel_track:={track}', '-p', f'output_path:={output}'],
+                'drive_calibrator', environment)
+            self.wait(lambda: self.calibration_state is not None, 20.0, 'calibration interface')
+        if previous_stage and not previous_stop:
+            self.service('stop', False)
+        if pose is not None:
+            self.seed_handoff(pose)
+        with self.lock:
+            self.status = 'running'
+        self.emit('stage_started', module=module, calibration=calibration, map=map_base)
+
+    def save_map(self, name):
+        if self.module != 'mapping' or self.status != 'running':
+            raise ValueError('请先启动建图')
+        was_stopped = self.stop_latched
+        self.pwm.publish(Twist())
+        self.service('stop', True)
+        try:
+            for client in ('cancel_pose', 'cancel_path'):
+                if self.clients[client].service_is_ready():
+                    self.clients[client].call_async(CancelGoal.Request())
+            self.emit('map_save_requested')
+            self.service('save', timeout=120.0)
+            run = self.path(self.session)
+            if not all((run / ('map.' + suffix)).stat().st_size > 0 for suffix in ('pcd', 'pgm', 'yaml')):
+                raise RuntimeError('地图文件保存不完整')
+            metadata = json.loads((run / 'session.json').read_text())
+            metadata['map_saved'] = True
+            if name:
+                metadata['map_name'] = name
+            temporary = run / 'session.json.tmp'
+            temporary.write_text(json.dumps(metadata, ensure_ascii=False, indent=2) + '\n')
+            temporary.replace(run / 'session.json')
+            with self.lock:
+                self.saved = True
+            self.emit('map_saved', map=str((run / 'map').relative_to(self.root)), brake_latched=True)
+        finally:
+            if not was_stopped:
+                self.service('stop', False)
+
+    @staticmethod
+    def experiment_settings(settings):
+        defaults = {'halving_iterations': 5, 'max_segment_distance': 5.0,
+                    'max_segment_angle': math.tau, 'max_on_time': 5.0,
+                    'sim_push_speed': 0.9, 'sim_push_distance': 3.0,
+                    'max_lateral_error': 0.75}
+        if not isinstance(settings, dict) or set(settings) - defaults.keys():
+            raise ValueError('invalid calibration experiment fields')
+        values = {**defaults, **settings}
+        if type(values['halving_iterations']) is not int or not 0 <= values['halving_iterations'] <= 10:
+            raise ValueError('halving iterations must be an integer from 0 to 10')
+        for key in ('max_segment_distance', 'max_segment_angle', 'max_on_time', 'sim_push_speed', 'sim_push_distance',
+                    'max_lateral_error'):
+            value = values[key]
+            if type(value) not in (int, float) or not math.isfinite(value) or value <= 0:
+                raise ValueError(f'{key} must be positive and finite')
+            values[key] = float(value)
+        if values['max_segment_distance'] <= 0.5:
+            raise ValueError('max_segment_distance must be greater than 0.5 m')
+        if not 0.15 <= values['max_lateral_error'] <= 3.0:
+            raise ValueError('跑道允许侧偏须在 0.15–3.0 m 之间')
+        if not 0.2 <= values['sim_push_speed'] <= 1.2 or values['sim_push_distance'] < 1.2:
+            raise ValueError('手推速度应为 0.2–1.2 m/s，往返单程至少 1.2 m')
+        return values
+
+    def default_sprint_duty(self):
+        return 0.60
+
+    @staticmethod
+    def drive_settings(settings, default_duty=0.60):
+        defaults = {
+            'duty_limit': default_duty,
+            'halving_iterations': 4,
+            'linear_max_on_time': 4.0,
+            'angular_max_on_time': 3.0,
+        }
+        if not isinstance(settings, dict) or set(settings) - defaults.keys():
+            raise ValueError('仅可设置最大占空比、二分次数、直线最大通电时间和旋转最大通电时间')
+        values = {**defaults, **settings}
+        if type(values['halving_iterations']) is not int or not 0 <= values['halving_iterations'] <= 10:
+            raise ValueError('二分次数须为 0–10 的整数')
+        duty_limit = values['duty_limit']
+        if type(duty_limit) not in (int, float) or not math.isfinite(duty_limit) or not 0.01 <= duty_limit <= 1.0:
+            raise ValueError('最大占空比须在 1%–100% 之间')
+        values['duty_limit'] = float(duty_limit)
+        for key in ('linear_max_on_time', 'angular_max_on_time'):
+            value = values[key]
+            if type(value) not in (int, float) or not math.isfinite(value) or not 0.5 <= value <= 30.0:
+                raise ValueError('最大通电时间须在 0.5–30.0 秒之间')
+            values[key] = float(value)
+        return values
+
+    def drive_running(self):
+        cal = self.calibration_state or {}
+        return bool(self.drive_calibration and cal.get('state') == 'recording')
+
+    def drive_status(self):
+        drive = self.drive_calibration
+        cal = self.calibration_state or {}
+        analysis = cal.get('analysis') or {}
+        curve = analysis.get('curve') or []
+        angular_curve = analysis.get('angular_curve') or []
+        segments = cal.get('segments') or []
+        pose = self.last_pose.pose.pose if self.last_pose else None
+        joy_cal = self.joy_cal_state if time.monotonic() - self.joy_cal_received < 2.0 else cal.get('joy_cal')
+        has_measured = any(row.get('duty', 0) > 0 and row.get('speed_mps', 0) > 0 for row in curve)
+        return {
+            'phase': 'manual',
+            'running': self.drive_running(),
+            'settings': dict(drive['settings']),
+            'blocker': self.drive_permission(),
+            'map_locked': self.ndt_map_state == 'frozen',
+            'ndt_map_state': self.ndt_map_state,
+            'pose': [pose.position.x, pose.position.y, self.yaw(pose.orientation)] if pose else None,
+            'straight_ready': has_measured,
+            'rotation_source': analysis.get('rotation_source'),
+            'applied': drive['applied'],
+            'has_measured': has_measured,
+            'linear_curve': curve,
+            'angular_curve': angular_curve,
+            'segments': segments,
+            'analysis': analysis,
+            'trim': dict(self.trim_state),
+            'joy_cal': joy_cal,
+            'manual_status': cal.get('state', 'warmup'),
+            'active_duration_s': cal.get('active_duration_s', 0.0),
+            'active_target': cal.get('active_target', [0.0, 0.0]),
+        }
+
+    def stop_drive_process(self):
+        for index, (name, process) in enumerate(self.processes):
+            if name == 'drive_calibrator':
+                process.stop(grace=5.0)
+                del self.processes[index]
+                return
+
+    def drive_permission(self):
+        if not self.base_link_ready() or self.stop_latched:
+            return '等待底盘连接或解除停止'
+        if self.base_state == 'ESTOP_OPEN':
+            return '急停跳线已拔出（蓝灯闪烁），请插回急停跳线'
+        if time.monotonic() - self.joy_received >= 2.0 or self.joy_state is None:
+            return '等待手柄状态'
+        return ''
+
+    def apply_drive_calibration(self):
+        drive = self.drive_calibration
+        output_path = Path(drive['output']) if drive.get('output') else None
+        if not output_path or not output_path.is_file():
+            raise RuntimeError('暂无可用标定文件，请先按手柄 A 采集至少一段有效数据')
+        result = json.loads(output_path.read_text())
+        if not any(row.get('duty', 0) > 0 and row.get('speed_mps', 0) > 0 for row in result.get('curve', [])):
+            raise RuntimeError('标定曲线缺少有效正速度档位，请先按手柄 A 采集平直段')
+        trim = result.get('trim') or {}
+        left_pm = int(trim.get('left_pm', 1000))
+        right_pm = int(trim.get('right_pm', 1000))
+
+        output = self.path(self.session) / 'drive.json'
+        active = self.root / 'calibration/real_drive.json'
+        write_json(output, result)
+        active.parent.mkdir(parents=True, exist_ok=True)
+        pending = active.with_name('real_drive.pending.json')
+        write_json(pending, result)
+        response = self.request_service('motor_params', SetParameters.Request(parameters=[
+            Parameter('left_trim_pm', value=left_pm).to_parameter_msg(),
+            Parameter('right_trim_pm', value=right_pm).to_parameter_msg(),
+            Parameter('calibration_file', value=str(output)).to_parameter_msg(),
+        ]), 8.0)
+        if not response or not response.results or any(not item.successful for item in response.results):
+            reasons = [item.reason for item in (response.results if response else []) if not item.successful and item.reason]
+            raise RuntimeError('; '.join(reasons) if reasons else '底盘未确认应用标定与 NVS 配平')
+        pending.replace(active)
+        with self.lock:
+            drive['applied'] = True
+        self.emit('drive_calibration_applied', rotation_source=result.get('rotation_source'),
+                  left_trim_pm=left_pm, right_trim_pm=right_pm)
+
+    def run_drive_action(self, action, settings):
+        if action == 'drive_lock_map':
+            self.service('freeze_map', True, timeout=8.0)
+            with self.lock:
+                self.ndt_map_state = 'frozen'
+            self.cal_arm_pub.publish(Bool(data=True))
+        elif action == 'drive_unlock_map':
+            self.cal_arm_pub.publish(Bool(data=False))
+            self.service('freeze_map', False, timeout=8.0)
+            with self.lock:
+                self.ndt_map_state = 'session'
+        elif action == 'drive_undo':
+            self.service('drive_undo', timeout=3.0)
+            with self.lock:
+                self.drive_calibration['applied'] = False
+        elif action == 'drive_clear':
+            self.service('drive_clear', timeout=3.0)
+            with self.lock:
+                self.drive_calibration['applied'] = False
+        elif action == 'drive_stop':
+            self.cal_arm_pub.publish(Bool(data=False))
+            if self.clients['drive_abort'].wait_for_service(timeout_sec=1.0):
+                self.service('drive_abort', timeout=3.0)
+            else:
+                self.stop_drive_process()
+                with self.lock:
+                    self.calibration_state = {'state': 'done', 'exit_code': 1, 'hint': '已停止本阶段'}
+        else:
+            self.apply_drive_calibration()
+
+    @staticmethod
+    def navigation_settings(settings, mapping=False, default_speed=0.65):
+        defaults = {'nav_speed_mps': default_speed}
+        if mapping:
+            defaults.update(grid_min_obstacle_height=0.08, grid_max_obstacle_height=2.0)
+        if not isinstance(settings, dict) or set(settings) - defaults.keys():
+            raise ValueError('无效的导航或建图参数')
+        values = {**defaults, **settings}
+        for key, value in values.items():
+            if type(value) not in (int, float) or not math.isfinite(value):
+                raise ValueError(f'{key} 必须是有限数值')
+            values[key] = float(value)
+        if not 0.05 <= values['nav_speed_mps'] <= 1.6:
+            raise ValueError('巡航目标须在 0.05–1.60 m/s 之间')
+        if mapping and not 0 <= values['grid_min_obstacle_height'] < values['grid_max_obstacle_height']:
+            raise ValueError('投影高度应满足 0 ≤ 下限 < 上限')
+        return values
+
+    def set_navigation_speed(self, speed):
+        parameter = Parameter('FollowPath.desired_linear_vel', value=speed).to_parameter_msg()
+        response = self.request_service('nav_speed', SetParameters.Request(parameters=[parameter]), 8.0)
+        if response is None or not response.results:
+            raise RuntimeError('Nav2 无参数服务响应')
+        if not response.results[0].successful:
+            raise RuntimeError(response.results[0].reason or 'Nav2 未接受巡航目标')
+        with self.lock:
+            self.settings['nav_speed_mps'] = self.nav_speed = speed
+        self.emit('navigation_speed_changed', target_mps=speed)
+
+    def start_imu_calibration(self):
+        ports = self.hardware_link['sensor_ports']
+        name = datetime.now().strftime('%Y%m%d-%H%M%S-imu-') + uuid.uuid4().hex[:6]
+        directory = self.root / 'log/imu_calibration' / name
+        directory.mkdir(parents=True)
+        write_json(directory / 'session.json', {'module': 'imu_calibration', 'sensors': list(ports)})
+        with self.lock:
+            self.session = str(directory.relative_to(self.root))
+            self.module, self.status = 'imu_calibration', 'starting'
+        environment = {**os.environ, 'ROS_LOG_DIR': str(directory / 'ros')}
+        self.start_process(record_command(directory / 'bag', (*SENSOR_TOPICS, *BASE_TOPICS)), 'bag', environment)
+        with self.lock:
+            self.imu_calibration = Calibration(directory, ports['imu'])
+            self.imu_calibration.latest = self.h30_received
+            self.status, self.session_open = 'running', True
+
+    def start_manual_session(self):
+        self.service('stop', True, timeout=3.0)
+        name = datetime.now().strftime('%Y%m%d-%H%M%S-manual-') + uuid.uuid4().hex[:6]
+        directory = self.root / 'log/workflow_runs' / name
+        directory.mkdir(parents=True)
+        write_json(directory / 'session.json', {
+            'module': 'manual', 'environment': 'hardware' if self.hardware else 'simulation',
+            'sensors': list((self.hardware_link or {}).get('sensor_ports', {})),
+        })
+        with self.lock:
+            self.module, self.status = 'manual', 'starting'
+            self.session = str(directory.relative_to(self.root))
+            self.selected_artifact = None
+            self.settings = {}
+            self.saved = self.navigation_ready = False
+        topics = (*SENSOR_TOPICS, *LOCALIZATION_TOPICS, *BASE_TOPICS)
+        extra = () if self.hardware else ('--use-sim-time',)
+        if not self.hardware:
+            topics = (*topics, '/clock')
+        environment = {**os.environ, 'ROS_LOG_DIR': str(directory / 'ros')}
+        self.start_process(record_command(directory / 'bag', topics, extra), 'bag', environment)
+        with self.lock:
+            self.status, self.session_open = 'running', True
+
+    def imu_north_reference(self):
+        path = self.root / 'log/imu_calibration/active.json'
+        if path.is_file():
+            reference = json.loads(path.read_text())
+            port = (self.hardware_link or {}).get('sensor_ports', {}).get('imu')
+            if reference['port'] == port and reference.get('north_yaw_rad') is not None:
+                return reference
+        return None
+
+    def run_imu_action(self, action, north):
+        calibration = self.imu_calibration
+        if action == 'imu_stationary':
+            with self.lock:
+                calibration.north = north
+                calibration.phase = 'stationary'
+                calibration.samples = []
+            try:
+                until = time.monotonic() + 3.
+                self.wait(lambda: time.monotonic() >= until, 4., 'H30 静止采样')
+                with self.lock:
+                    samples = calibration.samples[:]
+                mean, spread = stationary_stats([sample[1:4] for sample in samples])
+                calibration.save_samples('stationary.csv', samples)
+                if north:
+                    calibration.north_xy = tuple(sum(axis) / len(samples) for axis in
+                                                  zip(*(sample[4:6] for sample in samples)))
+                with self.lock:
+                    calibration.gyro = mean
+                    calibration.phase = 'ready'
+                self.emit('imu_stationary', mean_dps=mean.tolist(), std_dps=spread.tolist(), north=north)
+            except Exception:
+                with self.lock:
+                    calibration.phase = 'setup'
+                raise
+        elif action == 'imu_start_turn':
+            with self.lock:
+                calibration.samples = []
+                calibration.phase = 'turning'
+        elif action == 'imu_preview':
+            with self.lock:
+                if calibration.coverage < 345:
+                    raise ValueError('请沿同一方向转完一整圈')
+                samples = calibration.samples[:]
+            magnetic, preview = planar_fit([sample[4:6] for sample in samples])
+            calibration.save_samples('turn.csv', samples)
+            with self.lock:
+                calibration.magnetic, calibration.preview = magnetic, preview
+                calibration.phase = 'preview'
+        elif action == 'imu_apply':
+            self.apply_imu_calibration(calibration)
+        else:
+            with self.lock:
+                self.imu_calibration = Calibration(calibration.directory, calibration.port)
+                self.imu_calibration.latest = self.h30_received
+                self.imu_calibration.north = calibration.north
+
+    def apply_imu_calibration(self, calibration):
+        import serial
+
+        with self.lock:
+            fix = self.fix[0] if self.fix_position() else None
+        declination = None
+        if calibration.north and fix is not None:
+            extrinsics = yaml.safe_load((self.root / 'src/nav_car_bringup/config/real_sensors.yaml').read_text())['extrinsics']
+            declination = GeoReference(extrinsics).declination(fix)
+        self.emit('h30_driver_paused')
+        self.world_processes['h30'].stop(grace=5.)
+        del self.world_processes['h30']
+        try:
+            with (self.root / '.cache/official_sensors/h30/driver.lock').open('a') as driver_lock:
+                fcntl.flock(driver_lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+                with serial.Serial(calibration.port, 460800, timeout=.05, write_timeout=.5, exclusive=True) as port:
+                    result = H30Serial(port).apply(calibration)
+            result['north_declination_deg'] = declination
+            with self.lock:
+                calibration.applied, calibration.phase = result, 'applied'
+            write_json(calibration.directory / 'result.json', result)
+            write_json(calibration.directory.parent / 'active.json', result)
+        finally:
+            with self.lock:
+                self.h30_received = calibration.latest = 0.
+            self.start_h30(calibration.port)
+            self.wait(lambda: time.monotonic() - self.h30_received < 2., 10., '恢复 H30 数据')
+            self.emit('h30_driver_resumed')
+
+    def submit(self, payload):
+        if not isinstance(payload, dict) or set(payload) - {'action', 'artifact', 'experiment', 'settings',
+                                                              'scenario', 'gui', 'name', 'hardware', 'north'}:
+            raise ValueError('invalid workflow request fields')
+        action = payload.get('action')
+        stage_starts = ('start_calibration', 'start_mapping', 'start_navigation', 'start_hand_push')
+        starts = (*stage_starts, 'start_imu_calibration', 'start_drive_calibration')
+        tasks = (*stage_starts, 'handoff_navigation')
+        worlds = ('start_environment', 'attach_hardware', 'stop_environment', 'open_gazebo')
+        if action not in (*starts, *tasks, *worlds, *self.IMU_ACTIONS, *self.DRIVE_ACTIONS,
+                          'start_manual', 'stop', 'save_map', 'set_navigation_speed'):
+            raise ValueError('未知操作')
+        if 'north' in payload and (action != 'imu_stationary' or type(payload['north']) is not bool):
+            raise ValueError('无效的真北标定选项')
+        if action == 'start_environment' and not self.hardware:
+            scenario = payload.get('scenario')
+            if not isinstance(scenario, str) or scenario not in self.SCENARIOS:
+                raise ValueError('请选择仿真场景')
+            if type(payload.get('gui', True)) is not bool:
+                raise ValueError('无效的 Gazebo 窗口选项')
+        if action == 'attach_hardware' and not self.hardware:
+            raise ValueError('请进入硬件启动台')
+        if action == 'start_hand_push' and not self.hardware:
+            raise ValueError('油门标定需要实车传感器')
+        if 'hardware' in payload:
+            if not self.hardware or action not in ('start_environment', 'attach_hardware'):
+                raise ValueError('硬件选项仅适用于连接硬件')
+            payload = {**payload, 'hardware': hardware_settings(payload['hardware'])}
+        if action == 'save_map':
+            name = payload.get('name', '')
+            if not isinstance(name, str) or len(name) > 80:
+                raise ValueError('地图名称最多 80 个字符')
+        if not isinstance(payload.get('artifact', ''), str):
+            raise ValueError('artifact must be a listed project path')
+        if action == 'start_calibration':
+            payload = {**payload, 'experiment': self.experiment_settings(payload.get('experiment', {}))}
+        elif action in ('drive_start_linear', 'drive_start_angular'):
+            payload = {**payload, 'experiment': self.drive_settings(payload.get('experiment', {}), self.default_sprint_duty())}
+        elif 'experiment' in payload:
+            raise ValueError('experiment settings apply to calibration only')
+        if action in ('start_mapping', 'start_navigation', 'handoff_navigation', 'set_navigation_speed'):
+            payload = {**payload, 'settings': self.navigation_settings(
+                payload.get('settings', {}), action == 'start_mapping', self.nav_speed)}
+        elif 'settings' in payload:
+            raise ValueError('巡航和地图参数适用于建图或导航')
+        artifacts = self.artifacts()
+        source = 'hardware' if self.hardware else 'simulation'
+        calibrations = {row['path'] for row in artifacts['calibrations'] if row['environment'] == source}
+        if action == 'start_mapping' and payload.get('artifact') not in calibrations:
+            raise ValueError('请选择当前环境已完成的标定')
+        if action == 'start_navigation':
+            selected_map = next((item for item in artifacts['maps'] if item['path'] == payload.get('artifact')), None)
+            if selected_map is None:
+                raise ValueError('请选择已保存的地图')
+            if selected_map['calibration'] not in calibrations:
+                raise ValueError('这张地图关联的标定与当前环境不符')
+        with self.lock:
+            if self.closed or self.busy:
+                raise RuntimeError('当前操作尚未结束')
+            if self.session_open and action in (*starts, 'start_manual', 'start_environment', 'attach_hardware', 'stop_environment'):
+                raise RuntimeError('请先结束当前会话')
+            if action in ('start_environment', 'attach_hardware') and self.world_status == 'running':
+                raise RuntimeError('当前环境已连接')
+            if action == 'open_gazebo' and (self.hardware or self.world_status != 'running'):
+                raise RuntimeError('请先启动仿真')
+            if action in (*tasks, 'start_manual') and self.world_status != 'running':
+                raise RuntimeError('请先连接实车传感器' if self.hardware else '请先启动仿真')
+            if action == 'start_imu_calibration' and not self.imu_calibration_ready():
+                raise RuntimeError('请使用工控机启动台连接 H30，并等待原始磁场数据')
+            if action == 'start_drive_calibration' and (
+                    not self.hardware or self.world_status != 'running' or self.hardware_blocker()):
+                raise RuntimeError('请先连接底盘与传感器')
+            if action in self.DRIVE_ACTIONS:
+                if not self.session_open or self.status != 'running' or not self.drive_calibration:
+                    raise RuntimeError('请先进入油门标定')
+                result = self.drive_status()
+                if action == 'drive_apply':
+                    if not result['straight_ready']:
+                        raise RuntimeError('请先按手柄 A 采集至少一段有效标定数据')
+                    blocker = self.drive_permission()
+                    if blocker:
+                        raise RuntimeError(blocker)
+                if action == 'drive_lock_map' and self.last_pose is None:
+                    raise RuntimeError('请遥控移动建立局部地图，等待至少一帧定位')
+            if action in self.IMU_ACTIONS:
+                if not self.session_open or not self.imu_calibration or (
+                        self.imu_calibration.phase not in self.IMU_ACTIONS[action]):
+                    raise RuntimeError('请按 IMU 标定步骤操作')
+                if action != 'imu_reset' and not self.imu_calibration_ready():
+                    raise RuntimeError('H30 数据已中断')
+            if action == 'start_manual' and self.hardware and (
+                    not self.base_link_ready() or (self.hardware_link or {}).get('source') == 'qemu'):
+                raise RuntimeError('运控需要已握手的实体底盘')
+            if action in tasks and self.hardware:
+                blocker = self.hardware_blocker()
+                if blocker:
+                    raise RuntimeError(blocker)
+            if action in ('save_map', 'handoff_navigation'):
+                if not self.session_open or self.status != 'running' or self.module != 'mapping':
+                    raise RuntimeError('请先启动建图')
+                if action == 'handoff_navigation':
+                    if not self.saved or time.monotonic() - self.pose_received >= 3.0:
+                        raise RuntimeError('请先保存当前地图并确认车辆位姿可用')
+                    payload = {**payload, 'artifact': self.session + '/map'}
+            if action == 'set_navigation_speed' and (
+                    not self.session_open or self.status != 'running' or self.module not in ('mapping', 'navigation')):
+                raise RuntimeError('请先启动建图或导航')
+            self.busy = True
+            self.action = action
+            self.error = ''
+            self.worker = threading.Thread(target=self.run_action, args=(payload,), daemon=True)
+            self.worker.start()
+        return {'accepted': True, 'action': action}
+
+    def run_action(self, payload):
+        try:
+            action = payload['action']
+            if action in ('start_environment', 'attach_hardware'):
+                self.start_environment(payload.get('scenario'), payload.get('gui', True), payload.get('hardware'))
+            elif action == 'open_gazebo':
+                self.open_gazebo()
+            elif action == 'stop_environment':
+                self.stop_environment()
+            elif action == 'start_imu_calibration':
+                self.start_imu_calibration()
+            elif action == 'start_drive_calibration':
+                self.start_stage('calibration', '', experiment={}, hand_push=True, drive_session=True)
+                with self.lock:
+                    self.session_open = True
+            elif action in self.DRIVE_ACTIONS:
+                self.run_drive_action(action, payload.get('experiment'))
+            elif action in self.IMU_ACTIONS:
+                self.run_imu_action(action, payload.get('north', False))
+            elif action == 'start_hand_push':
+                self.start_stage('calibration', '', experiment={}, hand_push=True)
+                with self.lock:
+                    self.session_open = True
+            elif action == 'start_manual':
+                self.start_manual_session()
+            elif action in ('start_calibration', 'start_mapping', 'start_navigation', 'handoff_navigation'):
+                handoff = action == 'handoff_navigation'
+                self.start_stage('navigation' if handoff else action[6:], payload.get('artifact', ''),
+                                 payload.get('experiment'), payload.get('settings'), handoff)
+                with self.lock:
+                    self.session_open = True
+                    if 'settings' in payload:
+                        self.nav_speed = payload['settings']['nav_speed_mps']
+            elif action == 'set_navigation_speed':
+                self.set_navigation_speed(payload['settings']['nav_speed_mps'])
+            elif action == 'save_map':
+                self.save_map(payload.get('name', '').strip())
+            else:
+                resume_idle = (bool(self.processes) and not self.stop_latched and not self.hand_push
+                               and self.module not in ('imu_calibration', 'manual'))
+                self.stop_stage()
+                if resume_idle:
+                    self.service('stop', False)
+                with self.lock:
+                    self.session_open = False
+            self.emit('action_finished', action=action)
+        except Exception as error:
+            self.emit('action_failed', action=payload['action'], message=str(error))
+            failed_action = payload['action']
+            if failed_action in ('start_environment', 'attach_hardware'):
+                try:
+                    self.stop_environment()
+                except Exception as cleanup_error:
+                    self.emit('cleanup_failed', message=str(cleanup_error))
+            elif failed_action in ('start_calibration', 'start_mapping', 'start_navigation', 'start_hand_push',
+                                   'start_imu_calibration', 'start_drive_calibration', 'start_manual',
+                                   'handoff_navigation'):
+                try:
+                    self.stop_stage()
+                except Exception as cleanup_error:
+                    self.emit('cleanup_failed', message=str(cleanup_error))
+                with self.lock:
+                    self.status = 'error'
+                    self.session_open = self.session_open or bool(self.processes)
+            with self.lock:
+                if failed_action == 'stop':
+                    self.status = 'error'
+                self.error = str(error)
+        finally:
+            with self.lock:
+                self.action = None
+                self.busy = False
+
+    def monitor(self):
+        while not self.closed:
+            time.sleep(.5)
+            with self.lock:
+                armed = bool(
+                    self.session_open and self.module == 'drive_calibration'
+                    and self.status == 'running' and self.ndt_map_state == 'frozen'
+                )
+            try:
+                self.cal_arm_pub.publish(Bool(data=armed))
+            except Exception:
+                pass
+            with self.lock:
+                if self.busy:
+                    continue
+                failed = next((name for name, process in self.world_processes.items()
+                               if name != 'gui' and process.process.poll() is not None), None)
+                failed = failed or next((name for name, process in self.processes if process.process.poll() is not None), None)
+                if failed is None:
+                    continue
+                self.busy = True
+                self.action = 'recovering'
+                self.worker = threading.Thread(target=self.handle_exit, args=(failed,), daemon=True)
+                self.worker.start()
+
+    def handle_exit(self, name):
+        message = name + ' exited unexpectedly'
+        try:
+            self.emit('component_failed', component=name)
+            if name in self.world_processes:
+                self.stop_environment()
+            else:
+                self.stop_stage()
+        except Exception as error:
+            message += '; ' + str(error)
+        finally:
+            with self.lock:
+                self.status, self.error, self.action, self.busy = 'error', message, None, False
+
+    def close(self):
+        self.closed = True
+        if self.worker:
+            self.worker.join(timeout=125.0)
+        self.stop_environment()
+        self.watchdog.join(timeout=2.0)

@@ -1,0 +1,54 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>IMU 标定 · 轮椅工作台</title>
+  <link rel="stylesheet" href="/workbench.css">
+  <script type="module" src="/imu-calibration.js"></script>
+</head>
+<body>
+  <header class="topbar">
+    <span class="brand">轮椅工作台</span>
+    <button type="button" class="secondary" id="finish">结束会话</button>
+  </header>
+  <main class="imu-page">
+    <header class="session-heading">
+      <h1>IMU 标定</h1>
+      <span class="status" id="connection">等待 H30</span>
+    </header>
+    <div class="imu-layout">
+      <section class="panel imu-step">
+        <ol class="imu-steps" aria-label="标定进度">
+          <li id="step-stationary">静止零偏</li>
+          <li id="step-turn">平面磁场</li>
+          <li id="step-apply">确认应用</li>
+        </ol>
+        <h2 id="step-title">保持轮椅静止</h2>
+        <label class="imu-switch" id="north-option" for="north">
+          <span>对齐真北</span><input id="north" type="checkbox" role="switch">
+        </label>
+        <p id="instruction">在平地停稳后开始采样。</p>
+        <div id="turn-meter" hidden>
+          <progress id="coverage" max="360" value="0" aria-label="转角覆盖"></progress>
+          <output id="angle">0° / 360°</output>
+        </div>
+        <dl class="imu-values" id="gyro" hidden>
+          <div><dt id="gyro-label">静止角速度 X / Y / Z</dt><dd id="gyro-value"></dd></div>
+        </dl>
+        <div class="imu-buttons">
+          <button type="button" class="primary" id="action" disabled>采集静止数据</button>
+          <button type="button" class="secondary" id="reset" hidden>重新采样</button>
+        </div>
+        <p class="message" id="message" role="status"></p>
+      </section>
+      <section class="panel imu-plot" id="plot-panel" hidden>
+        <div class="panel-heading"><h2>水平磁场</h2><span class="muted">µT</span></div>
+        <canvas id="plot" aria-label="原始磁场和椭圆修正预览"></canvas>
+        <div class="imu-legend"><span><i class="dot cloud"></i>原始</span><span><i class="dot"></i>拟合修正预览</span></div>
+        <p class="muted" id="fit"></p>
+      </section>
+    </div>
+  </main>
+</body>
+</html>

@@ -1,0 +1,34 @@
+{
+  "h30": {
+    "supplier": "WHEELTEC H30 product bundle, Yesense ROS 2 serial SDK",
+    "archives": [
+      {"name": "yesense_ros2.zip", "sha256": "03db67ae0e9826bb5880b10d917e982cf2d23bb659f0c4ec9ee0041ecb7ee9d6"},
+      {"name": "serial_ros2.zip", "sha256": "ae943e0e92f6b93e66031bb1b666ff838756d409b1d697d4723c4268c233d10e"}
+    ],
+    "packages": ["serial", "yesense_interface", "yesense_std_ros2"],
+    "license": "Apache License 2.0 declared in package manifests; existing source notices retained",
+    "source_changes": [
+      "yesense_decoder.h/cpp: update receive-buffer description, initialize receive length, release decoder, bounded buffering and resynchronization, memmove overlapping data",
+      "yesense_std_out_decoder.cpp: validate TLV bounds, skip unsupported TLVs, reset per-frame data and validity",
+      "yesense_node.cpp: initialized output, bounded signed reads, nonzero failure and clean shutdown, publish complete IMU frames, retain extended sampling timestamp"
+    ],
+    "adapter": "Preserve vendor timestamps, acceleration and angular velocity; validate and normalize quaternion; external transform remains placeholder"
+  },
+  "g60": {
+    "supplier": "WHEELTEC G60 product bundle, Linux ROS 2 examples 20260427",
+    "archive": {"name": "wheeltec-gps-ros2-20260427.zip", "sha256": "058fb6ef435abcb707b199a8fe9338d76f300afdf662f58e3a73df5dd9006222"},
+    "archive_prefix": "wheeltec-gps-ros2-20260427/wheeltec-gps-ros2-20240422/",
+    "packages": ["nmea_msgs", "nmea_navsat_driver"],
+    "excluded": "Duplicate wheeltec_gps subtree and optional wheeltec_gps_path demo",
+    "license": "BSD and Apache-2.0 source notices retained; supplier documentation not redistributed",
+    "source_changes": [
+      "nmea_serial_driver.py: bounded partial-line buffering, serial failure exit and resource cleanup",
+      "driver.py: accept standard SPS fix for VTG velocity publication"
+    ],
+    "adapter": "Preserve vendor timestamps and valid coordinates; mark invalid or NO_FIX coordinates unavailable and invalid covariance unknown; no coordinate projection or fabricated fix"
+  },
+  "transport": "Windows COM4 460800 and COM5 9600 via existing bidirectional TCP 17004/17005 and socat PTYs; no USBIP",
+  "shutdown": "Stop H30/G60 drivers before closing their PTYs; ROS view and adaptation nodes suppress RuntimeError only after context shutdown",
+  "dependency_isolation": "Official build and driver processes set PYTHONNOUSERSITE=1 to use apt ROS dependencies, without changing the user's NumPy installation",
+  "time": "Standard ROS messages use host timestamps; receiver time references and raw vendor fields do not imply calibrated synchronization"
+}

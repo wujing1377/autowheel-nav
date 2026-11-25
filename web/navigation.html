@@ -1,0 +1,99 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>建图与导航 · 轮椅工作台</title>
+  <link rel="stylesheet" href="/workbench.css">
+  <script src="/roslib.min.js" defer></script>
+  <script type="module" src="/navigation.js"></script>
+</head>
+<body class="session-page">
+  <header class="topbar">
+    <span class="brand">轮椅工作台</span>
+    <div class="drive-actions">
+      <span id="joy-status" class="status" hidden>正在读取手柄状态</span>
+      <button id="release-joy" class="secondary" type="button" hidden>放行给 Nav2</button>
+      <button id="finish" class="secondary" type="button">结束会话</button>
+    </div>
+  </header>
+  <main class="session">
+    <div class="session-heading">
+      <h1 id="session-title">点云建图</h1>
+      <div class="status-row">
+        <span class="status" id="tracking">等待定位</span>
+        <span class="status" id="nav-ready">等待 Nav2</span>
+        <span class="status" id="collision-status" hidden>近障停障</span>
+      </div>
+    </div>
+    <div class="workspace">
+      <section class="viewport" aria-label="建图与导航视图">
+        <canvas id="map" aria-label="栅格地图、路径规划与实时扫描"></canvas>
+        <div class="layers">
+          <label><input type="checkbox" id="show-grid" checked><span class="dot"></span>栅格地图</label>
+          <label><input type="checkbox" id="show-costmap" checked><span class="dot cloud"></span>代价地图</label>
+          <label><input type="checkbox" id="show-plan" checked><span class="dot"></span>规划路径</label>
+          <label><input type="checkbox" id="show-scans" checked><span class="dot scans"></span>雷达扫描</label>
+          <label><input type="checkbox" id="show-path" checked><span class="dot navscan"></span>历史轨迹</label>
+        </div>
+        <div class="nav-tools" role="toolbar" aria-label="地图交互模式">
+          <button type="button" class="secondary active" id="mode-view">浏览地图</button>
+          <button type="button" class="secondary" id="mode-initial" hidden>设初始位姿</button>
+          <button type="button" class="secondary" id="mode-goal">单点导航</button>
+          <button type="button" class="secondary" id="mode-waypoints">多点巡航</button>
+        </div>
+        <button type="button" id="center" class="secondary">回到车体</button>
+        <span id="scale" class="scale"></span>
+      </section>
+      <aside>
+        <section class="panel drive-panel">
+          <h2>Nav2 导航控制</h2>
+          <p id="nav-status" class="muted">等待状态…</p>
+          <div id="waypoint-actions" class="drive-actions" hidden>
+            <button type="button" class="primary" id="send-waypoints">出发巡航 (<span id="wp-count">0</span>)</button>
+            <button type="button" class="secondary" id="undo-waypoint">撤销</button>
+            <button type="button" class="secondary" id="clear-waypoints">清空</button>
+          </div>
+          <form id="speed-form" class="drive-settings">
+            <label>目标巡航速度 <span>m/s</span><input id="nav-speed" type="number" min="0.05" max="1.6" step="0.05" value="0.45" required></label>
+            <label>操作执行<button type="submit" class="secondary" id="apply-speed">更新速度</button></label>
+          </form>
+          <div class="drive-actions">
+            <button type="button" class="secondary" id="cancel-nav">取消导航</button>
+            <button type="button" class="danger" id="estop">紧急停车</button>
+            <button type="button" class="primary" id="release-estop" hidden>解除急停</button>
+          </div>
+        </section>
+
+        <section class="panel drive-panel" id="mapping-panel" hidden>
+          <h2>建图保存</h2>
+          <p class="muted">用手柄遥控走通区域（或在左侧点目标让 Nav2 辅助移动），停稳后保存地图。</p>
+          <div class="drive-settings">
+            <label style="grid-column: 1 / -1">地图名称<input id="map-name" type="text" maxlength="80" placeholder="可选，如 corridor-1"></label>
+          </div>
+          <div class="drive-actions">
+            <button type="button" class="primary" id="save-map">保存地图</button>
+            <button type="button" class="primary" id="handoff-nav" hidden>直接切入导航</button>
+          </div>
+        </section>
+
+        <section class="panel drive-panel" id="nav-help-panel" hidden>
+          <h2>导航说明</h2>
+          <p class="muted">首次进入已保存地图时，点「设初始位姿」并在地图上按车头朝向拖拽；待「Nav2 就绪」后用「单点导航」或「多点巡航」出发。遇障自动绕行或局部停障，推手柄摇杆随时人工接管。</p>
+        </section>
+
+        <section class="panel pose">
+          <div class="panel-heading"><h2>实时位姿</h2></div>
+          <dl>
+            <div><dt>X</dt><dd id="pose-x">—</dd></div>
+            <div><dt>Y</dt><dd id="pose-y">—</dd></div>
+            <div><dt>航向</dt><dd id="pose-yaw">—</dd></div>
+            <div><dt>关键帧</dt><dd id="keyframes">—</dd></div>
+          </dl>
+        </section>
+        <p class="message" id="message" role="status"></p>
+      </aside>
+    </div>
+  </main>
+</body>
+</html>

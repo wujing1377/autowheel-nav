@@ -1,0 +1,20 @@
+{
+  "rear_wheel_diameter": 290,
+  "rear_wheel_width": 74,
+  "rear_track": 510,
+  "front_wheel_diameter": 190,
+  "front_wheel_width": 46,
+  "front_track": 450,
+  "caster_pivot_x": 485,
+  "caster_trail": 36,
+  "caster_pivot_height": 232,
+  "seat_width": 430,
+  "seat_depth": 425,
+  "seat_height": 515,
+  "backrest_height": 365,
+  "armrest_height": 725,
+  "handle_height": 918,
+  "footrest_height": 125,
+  "footplate_depth": 146,
+  "footrest_front_x": 775
+}

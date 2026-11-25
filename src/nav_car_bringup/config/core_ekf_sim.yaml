@@ -1,0 +1,11 @@
+core_ekf:
+  ros__parameters:
+    gnss.origin_configured: true
+    gnss.origin_latitude: 32.0
+    gnss.origin_longitude: 118.0
+    gnss.map_x: -6.0
+    gnss.map_y: 24.0
+    gnss.map_yaw: 1.5708
+    gnss.position_stddev: 2.0
+    gnss.antenna_x: 0.15
+    gnss.antenna_y: 0.0

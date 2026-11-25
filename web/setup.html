@@ -1,0 +1,59 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>启动台 · 轮椅工作台</title>
+  <link rel="stylesheet" href="/workbench.css">
+  <script type="module" src="/setup.js"></script>
+</head>
+<body>
+  <header class="topbar"><span class="brand">轮椅工作台</span></header>
+  <main class="launcher">
+    <h1>启动台</h1>
+    <section class="panel" id="real">
+      <div class="panel-heading"><h2>传感器端口</h2><button id="refresh-ports" class="secondary" type="button">刷新端口</button></div>
+      <form id="real-form">
+        <div class="ports">
+          <div class="port"><span>C16 三维雷达</span><span class="muted">以太网 · 192.168.1.200</span></div>
+          <label class="port" for="imu">H30 IMU<select id="imu" required></select></label>
+          <label class="port" for="n10">左 N10<select id="n10"></select></label>
+          <label class="port" id="right-port" for="n10_right">右 N10<select id="n10_right"></select></label>
+          <label class="port toggle" for="gnss-enabled"><span>接入 GNSS</span><input id="gnss-enabled" type="checkbox"></label>
+          <label class="port" id="gnss-port" for="gnss" hidden>G60 GNSS<select id="gnss"></select></label>
+        </div>
+        <button type="submit" id="connect" class="primary">连接实车传感器</button>
+      </form>
+    </section>
+    <section class="panel next" id="next" hidden>
+      <div class="next-group">
+        <h2>标定</h2>
+        <div class="calibration-options">
+          <button class="secondary" type="button" id="enter">IMU 标定</button>
+          <button class="secondary" type="button" id="enter-drive">油门标定</button>
+        </div>
+      </div>
+      <div class="next-group">
+        <h2>点云建图（Nav2 辅助 / 手柄）</h2>
+        <div class="launch-row">
+          <select id="calib-select" aria-label="选择标定文件"></select>
+          <input id="mapping-speed" type="number" min="0.05" max="1.6" step="0.05" value="0.45" aria-label="巡航速度">
+          <button class="primary" type="button" id="enter-mapping">开始建图</button>
+        </div>
+      </div>
+      <div class="next-group">
+        <h2>自主导航（Nav2 全局规划 + 避障/停障）</h2>
+        <div class="launch-row">
+          <select id="map-select" aria-label="选择已保存地图"></select>
+          <input id="nav-speed" type="number" min="0.05" max="1.6" step="0.05" value="0.45" aria-label="导航速度">
+          <button class="primary" type="button" id="enter-navigation">开始导航</button>
+        </div>
+      </div>
+    </section>
+    <div class="environment-actions">
+      <button class="secondary" id="disconnect" type="button" hidden>断开传感器</button>
+    </div>
+    <p class="message" id="message" role="status"></p>
+  </main>
+</body>
+</html>

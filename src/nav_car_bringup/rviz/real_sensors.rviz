@@ -1,0 +1,78 @@
+Panels:
+  - Class: rviz_common/Displays
+    Name: Displays
+Visualization Manager:
+  Class: ""
+  Displays:
+    - Class: rviz_default_plugins/Grid
+      Name: Grid
+      Enabled: true
+      Cell Size: 1
+      Color: 60; 70; 80
+    - Class: rviz_default_plugins/PointCloud2
+      Name: C16 Live PointCloud
+      Enabled: true
+      Topic:
+        Value: /lidar_16/points
+        Depth: 2
+        Reliability Policy: Best Effort
+        Durability Policy: Volatile
+      Style: Points
+      Size (Pixels): 2
+      Position Transformer: XYZ
+      Color Transformer: FlatColor
+      Color: 97; 200; 239
+      Decay Time: 0
+    - Class: rviz_default_plugins/LaserScan
+      Name: N10 Live Scan
+      Enabled: true
+      Topic:
+        Value: /scan_left
+        Depth: 2
+        Reliability Policy: Best Effort
+        Durability Policy: Volatile
+      Style: Flat Squares
+      Size (m): 0.025
+      Color Transformer: FlatColor
+      Color: 255; 173; 85
+      Decay Time: 0
+    - Class: rviz_default_plugins/MarkerArray
+      Name: IMU Attitude and GNSS Status
+      Enabled: true
+      Topic:
+        Value: /sensors/markers
+        Depth: 2
+        Reliability Policy: Reliable
+        Durability Policy: Volatile
+    - Class: rviz_default_plugins/TF
+      Name: Placeholder Sensor Frames
+      Enabled: true
+      Show Axes: true
+      Show Arrows: false
+      Show Names: true
+      Marker Scale: 0.3
+  Global Options:
+    Fixed Frame: base_link
+    Background Color: 18; 20; 24
+    Frame Rate: 30
+  Tools:
+    - Class: rviz_default_plugins/MoveCamera
+    - Class: rviz_default_plugins/Select
+    - Class: rviz_default_plugins/Measure
+  Views:
+    Current:
+      Class: rviz_default_plugins/Orbit
+      Distance: 5
+      Pitch: 0.65
+      Yaw: 0.8
+      Focal Point:
+        X: 0
+        Y: 0
+        Z: 0
+      Target Frame: <Fixed Frame>
+      Name: Current View
+  Value: true
+Window Geometry:
+  Width: 1280
+  Height: 850
+  Hide Left Dock: false

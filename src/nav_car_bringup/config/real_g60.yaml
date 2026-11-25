@@ -1,0 +1,7 @@
+g60_driver:
+  ros__parameters:
+    use_sim_time: false
+    baud: 9600
+    frame_id: gnss_link
+    time_ref_source: g60
+    useRMC: false

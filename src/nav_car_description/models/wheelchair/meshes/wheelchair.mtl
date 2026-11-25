@@ -1,0 +1,20 @@
+newmtl frame
+Ka 0.04 0.2 0.24
+Kd 0.04 0.2 0.24
+
+newmtl rubber
+Ka 0.025 0.03 0.037
+Kd 0.025 0.03 0.037
+
+newmtl fabric
+Ka 0.065 0.084 0.101
+Kd 0.065 0.084 0.101
+
+newmtl polymer
+Ka 0.04 0.051 0.062
+Kd 0.04 0.051 0.062
+
+newmtl alloy
+Ka 0.46 0.52 0.57
+Kd 0.46 0.52 0.57
+
