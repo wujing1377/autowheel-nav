@@ -1,4 +1,5 @@
 import { act, byId, poll, showMessage } from './workbench.js';
+import { updateTelemetry } from './telemetry.js';
 
 const canvas = byId('map');
 const ctx = canvas.getContext('2d');
@@ -63,6 +64,7 @@ function update(next) {
   byId('pose-yaw').textContent = pose ? (pose[2] * 180 / Math.PI).toFixed(1) + '°' : '—';
   byId('keyframes').textContent = state.keyframes;
   byId('finish').disabled = state.busy || requested;
+  updateTelemetry(state);
   if (state.drive_calibration) updateDrive();
   if (state.error) showMessage(state.error, true);
   else if (state.busy) showMessage('处理中…');

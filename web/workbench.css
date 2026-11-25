@@ -70,12 +70,12 @@ button { min-height: 42px; padding: 8px 15px; border-radius: 10px; font-size: .9
 .message { min-height: 24px; margin-top: 10px; overflow-wrap: anywhere; font-size: .86rem; }
 .message.error { color: #ffb5a2; }
 .session { max-width: 1700px; margin: 0 auto; padding: clamp(16px, 3vw, 38px); }
-.session-heading { display: flex; justify-content: space-between; align-items: center; gap: 12px; margin-bottom: 20px; }
+.session-heading { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center; gap: 10px 16px; margin-bottom: 20px; }
 .session-heading p { margin-top: 4px; font-size: .86rem; }
-.workspace { display: grid; grid-template-columns: minmax(0, 1fr) minmax(275px, 325px); gap: 16px; }
+.workspace { display: grid; grid-template-columns: minmax(0, 1fr) minmax(300px, 370px); gap: 16px; align-items: start; }
 .cal-page .workspace { grid-template-columns: minmax(0, 1fr) minmax(350px, 430px); align-items: start; }
-.cal-page .session, .cal-page .workspace, .cal-page .workspace > *, .cal-page aside, .cal-page aside > *, .drive-panel, .drive-panel > * { min-width: 0; max-width: 100%; }
-.cal-page .panel { overflow: hidden; }
+.session, .workspace, .workspace > *, aside, aside > *, .drive-panel, .drive-panel > *, .telemetry-panel, .telemetry-panel > * { min-width: 0; max-width: 100%; }
+.session-page .panel { overflow: hidden; }
 #segment-table, #curve-tables { overflow-x: auto; max-width: 100%; }
 .cal-page .viewport { height: clamp(500px, calc(100dvh - 170px), 840px); min-height: 0; position: sticky; top: 16px; }
 .cal-hud { position: absolute; left: 12px; bottom: 56px; display: flex; flex-wrap: wrap; align-items: baseline; gap: 8px 14px; padding: 10px 14px; border-radius: 14px; background: #0f1a1ce6; border: 2px solid #2f574b; backdrop-filter: blur(6px); max-width: calc(100% - 24px); pointer-events: none; }
@@ -170,12 +170,32 @@ aside .panel + .panel { margin-top: 12px; }
 .imu-plot canvas { display: block; width: 100%; height: clamp(248px, 46vw, 380px); }
 .imu-legend { display: flex; gap: 14px; color: var(--muted); font-size: .8rem; margin-bottom: 8px; }
 .imu-legend span { display: inline-flex; align-items: center; gap: 6px; }
+.tel-chart-box { margin-top: 10px; padding: 10px 12px 8px; border-radius: 12px; background: #121b1d; border: 1px solid var(--edge); }
+.tel-legend { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 12px; font-size: .78rem; color: var(--muted); margin-bottom: 6px; font-variant-numeric: tabular-nums; }
+.tel-legend strong { color: #edf3f3; font-weight: 700; }
+.tel-legend-item { display: inline-flex; align-items: center; gap: 5px; }
+.tel-legend-right { margin-left: auto; }
+.tel-swatch { display: inline-block; width: 10px; height: 3px; border-radius: 2px; }
+.tel-swatch.exec { background: var(--accent); }
+.tel-swatch.latency { background: var(--cloud); }
+.tel-chart-box canvas { display: block; width: 100%; height: 104px; }
+.tel-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; margin-top: 8px; }
+.tel-card { padding: 9px 10px; border-radius: 10px; background: #121b1d; border: 1px solid var(--edge); min-width: 0; }
+.tel-card.tel-wide { grid-column: 1 / -1; }
+.tel-label { font-size: .74rem; color: var(--muted); }
+.tel-value { margin-top: 2px; font-size: .92rem; font-weight: 720; color: #edf3f3; font-variant-numeric: tabular-nums; overflow-wrap: anywhere; }
+.tel-value.ok { color: var(--accent); }
+.tel-value.err { color: #ff8e7a; }
+.tel-sub { margin-top: 2px; font-size: .75rem; color: var(--muted); font-variant-numeric: tabular-nums; overflow-wrap: anywhere; }
+.tel-chips { display: flex; flex-wrap: wrap; gap: 5px; margin-top: 5px; }
+.tel-chip { padding: 3px 8px; border-radius: 999px; font-size: .76rem; font-weight: 680; font-variant-numeric: tabular-nums; border: 1px solid var(--edge); background: #172224; color: var(--muted); }
+.tel-chip.ok { border-color: #2f574b; background: #142c24; color: var(--accent); }
+.tel-chip.err { border-color: #70332b; background: #2e1513; color: #ffb5a2; }
 @media (max-width: 740px) {
   .imu-layout { grid-template-columns: 1fr; }
   .workspace, .cal-page .workspace { grid-template-columns: minmax(0, 1fr); }
   .viewport, .cal-page .viewport { min-height: 46dvh; height: 46dvh; position: relative; top: 0; }
-  aside { display: grid; align-items: start; gap: 10px; grid-template-columns: repeat(auto-fit, minmax(200px, 1fr)); }
-  .cal-page aside { grid-template-columns: minmax(0, 1fr); }
+  aside, .cal-page aside { display: grid; align-items: start; gap: 10px; grid-template-columns: minmax(0, 1fr); }
   .cal-hud { left: 10px; right: 10px; bottom: 60px; max-width: none; padding: 8px 12px; }
   .cal-hero { padding: 11px 12px; }
   .cal-hero-mode { font-size: 1.1rem; }

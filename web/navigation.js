@@ -1,4 +1,5 @@
 import { act, byId, poll, showMessage } from './workbench.js';
+import { updateTelemetry } from './telemetry.js';
 
 const canvas = byId('map');
 const ctx = canvas.getContext('2d');
@@ -197,6 +198,7 @@ function update(next) {
   const navEl = byId('nav-ready');
   navEl.textContent = state.navigation_ready ? 'Nav2 就绪' : '等待 Nav2 激活';
   navEl.className = 'status ' + (state.navigation_ready ? 'online' : 'warn');
+  updateTelemetry(state);
 
   if (!speedLoaded && state.settings?.nav_speed_mps) {
     byId('nav-speed').value = state.settings.nav_speed_mps;

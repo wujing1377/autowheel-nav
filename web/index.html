@@ -16,7 +16,11 @@
   <main class="session">
     <div class="session-heading">
       <h1>油门标定</h1>
-      <span class="status" id="tracking">等待定位</span>
+      <div class="status-row">
+        <span class="status" id="tracking">等待定位</span>
+        <span class="status" id="ndt-latency-pill">NDT 延迟 —</span>
+        <span class="status" id="base-status">底盘待命</span>
+      </div>
     </div>
     <div class="workspace">
       <section class="viewport" aria-label="实时地图">
@@ -88,6 +92,7 @@
             <div id="curve-tables"></div>
           </details>
         </section>
+        <section class="panel telemetry-panel" id="telemetry-panel" aria-label="系统遥测与延迟"></section>
         <section class="panel pose" id="pose-panel">
           <div class="panel-heading"><h2>当前位姿</h2></div>
           <dl><div><dt>X</dt><dd id="pose-x">—</dd></div><div><dt>Y</dt><dd id="pose-y">—</dd></div>

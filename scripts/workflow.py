@@ -1,3 +1,4 @@
+from collections import deque
 from datetime import datetime
 import fcntl
 import json
@@ -12,6 +13,7 @@ import uuid
 
 from action_msgs.srv import CancelGoal
 from ament_index_python.packages import get_package_share_directory
+from diagnostic_msgs.msg import DiagnosticArray
 
 from geometry_msgs.msg import PoseWithCovarianceStamped, Twist
 from nav_msgs.msg import Odometry
@@ -90,7 +92,11 @@ class Workflow:
         self.trim_state = {'left_pm': 1000, 'right_pm': 1000, 'queried': False}
         self.hardware_link = None
         self.sensor_ages = {}
+        self.sensor_rates = {}
         self.sensor_status_received = 0.0
+        self.ndt_diag = {}
+        self.ndt_history = deque(maxlen=60)
+        self.ekf_diag = {}
         self.nav_speed = 0.45
         self.fix = None
         self.imu = None
@@ -157,6 +163,7 @@ class Workflow:
             self.node.create_subscription(Bool, '/nav_car/navigation_ready', self.on_navigation_ready, 10),
             self.node.create_subscription(Int32, '/ndt/keyframes', self.on_keyframes, 10),
             self.node.create_subscription(String, '/vehicle/calibration_state', self.on_calibration, 10),
+            self.node.create_subscription(DiagnosticArray, '/diagnostics', self.on_diagnostics, 20),
         ]
         if hardware:
             from lslidar_msgs.srv import LslidarControl, MotorControl
@@ -298,11 +305,79 @@ class Workflow:
         try:
             values = json.loads(message.data)
             ages = {key: values.get(key, {}).get('age_s') for key in ('c16', 'n10', 'n10_right', 'imu', 'gnss')}
+            rates = {key: values.get(key, {}).get('hz') for key in ('c16', 'n10', 'n10_right', 'imu', 'gnss')}
         except (TypeError, KeyError, ValueError):
             return
         with self.lock:
             self.sensor_ages = ages
+            self.sensor_rates = rates
             self.sensor_status_received = time.monotonic()
+
+    def on_diagnostics(self, message):
+        def parse_float(kv, key):
+            raw = kv.get(key)
+            if raw is None:
+                return None
+            try:
+                value = float(raw)
+            except (TypeError, ValueError):
+                return None
+            return value if math.isfinite(value) else None
+
+        def parse_int(kv, key):
+            value = parse_float(kv, key)
+            return int(round(value)) if value is not None else None
+
+        for status in message.status:
+            kv = {item.key: item.value for item in status.values}
+            if status.name == 'ndt_node: scan_matching':
+                input_points = parse_int(kv, 'input_points') or 0
+                target_points = parse_int(kv, 'target_points')
+                exec_ms = parse_float(kv, 'execution_time_ms')
+                latency_ms = parse_float(kv, 'measurement_age_sim_ms')
+                align_ms = parse_float(kv, 'alignment_time_ms')
+                target_ms = parse_float(kv, 'target_time_ms')
+                score = parse_float(kv, 'transformation_probability')
+                nvtl = parse_float(kv, 'nearest_voxel_transformation_likelihood')
+                correction_m = parse_float(kv, 'correction_distance_m')
+                scan_dt = parse_float(kv, 'scan_interval_s')
+                scan_hz = (1.0 / scan_dt) if (scan_dt is not None and scan_dt > 1e-4) else None
+                iterations = parse_int(kv, 'iterations')
+                rejects = parse_int(kv, 'consecutive_rejects')
+                converged = kv.get('converged') == 'true'
+                with self.lock:
+                    if input_points > 0 and exec_ms is not None:
+                        self.ndt_diag.update({
+                            'execution_ms': round(exec_ms, 1),
+                            'alignment_ms': round(align_ms, 1) if align_ms is not None else None,
+                            'target_ms': round(target_ms, 1) if target_ms is not None else None,
+                            'latency_ms': round(latency_ms, 1) if latency_ms is not None else None,
+                            'score': round(score, 2) if score is not None else None,
+                            'nvtl': round(nvtl, 2) if nvtl is not None else None,
+                            'iterations': iterations,
+                            'correction_m': round(correction_m, 3) if correction_m is not None else None,
+                            'scan_hz': round(scan_hz, 1) if scan_hz is not None else None,
+                            'input_points': input_points,
+                            'target_points': target_points,
+                            'converged': converged,
+                        })
+                        self.ndt_history.append([
+                            round(exec_ms, 1),
+                            round(latency_ms, 1) if latency_ms is not None else None,
+                            round(score, 2) if score is not None else None,
+                        ])
+                    if rejects is not None:
+                        self.ndt_diag['rejects'] = rejects
+                    if target_points is not None:
+                        self.ndt_diag['target_points'] = target_points
+            elif status.name == 'core_ekf: observations':
+                accepted = parse_int(kv, 'ndt.accepted')
+                rejected = parse_int(kv, 'ndt.rejected')
+                with self.lock:
+                    if accepted is not None:
+                        self.ekf_diag['ndt_accepted'] = accepted
+                    if rejected is not None:
+                        self.ekf_diag['ndt_rejected'] = rejected
 
     @staticmethod
     def yaw(q):
@@ -531,6 +606,34 @@ class Workflow:
                            if self.geo_alignment and self.map_reference and self.fused_pose
                            and now - self.pose_received < 3.0 and self.ndt_health == 'healthy' else None),
                        'settings': dict(self.settings), 'selected_artifact': self.selected_artifact,
+                       'telemetry': {
+                           'ndt': {
+                               **self.ndt_diag,
+                               'health': self.ndt_health,
+                               'map_state': self.ndt_map_state,
+                               'pose_age_ms': round((now - self.pose_received) * 1000.0, 1) if self.pose_received else None,
+                               'history': list(self.ndt_history),
+                           },
+                           'ekf': dict(self.ekf_diag),
+                           'sensors': {
+                               key: {
+                                   'online': self.sensor_online(key) if self.hardware else None,
+                                   'hz': (round(self.sensor_rates[key], 1)
+                                          if isinstance(self.sensor_rates.get(key), (int, float))
+                                          and math.isfinite(self.sensor_rates[key]) else None),
+                                   'age_s': (round(now - self.sensor_status_received + self.sensor_ages[key], 2)
+                                             if isinstance(self.sensor_ages.get(key), (int, float))
+                                             and math.isfinite(self.sensor_ages[key]) else None),
+                               }
+                               for key in ('c16', 'n10', 'n10_right', 'imu', 'gnss')
+                           },
+                           'base': {
+                               'connected': self.base_link_ready() if self.hardware else self.world_status == 'running',
+                               'state': (self.base_state or 'UNKNOWN') if self.hardware else ('READY' if self.world_status == 'running' else 'IDLE'),
+                               'stop_latched': self.stop_latched,
+                               'trim': dict(self.trim_state) if self.hardware else None,
+                           },
+                       },
                        'experiment_result': self.experiment_result(self.session) if self.module == 'calibration' else None}
         payload['artifacts'] = self.artifacts()
         access = self.access_info()
@@ -1078,6 +1181,9 @@ class Workflow:
             self.pose_received = 0.0
             self.map_reference = reference
             self.ndt_health, self.ndt_map_state, self.keyframes, self.calibration_state = 'waiting', 'empty', 0, None
+            self.ndt_diag = {}
+            self.ekf_diag = {}
+            self.ndt_history.clear()
             self.navigation_ready = False
         environment = dict(os.environ)
         environment['ROS_LOG_DIR'] = str(run / 'ros')

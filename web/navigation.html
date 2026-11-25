@@ -22,6 +22,8 @@
       <h1 id="session-title">点云建图</h1>
       <div class="status-row">
         <span class="status" id="tracking">等待定位</span>
+        <span class="status" id="ndt-latency-pill">NDT 延迟 —</span>
+        <span class="status" id="base-status">底盘待命</span>
         <span class="status" id="nav-ready">等待 Nav2</span>
         <span class="status" id="collision-status" hidden>近障停障</span>
       </div>
@@ -81,6 +83,8 @@
           <h2>导航说明</h2>
           <p class="muted">首次进入已保存地图时，点「设初始位姿」并在地图上按车头朝向拖拽；待「Nav2 就绪」后用「单点导航」或「多点巡航」出发。遇障自动绕行或局部停障，推手柄摇杆随时人工接管。</p>
         </section>
+
+        <section class="panel telemetry-panel" id="telemetry-panel" aria-label="系统遥测与延迟"></section>
 
         <section class="panel pose">
           <div class="panel-heading"><h2>实时位姿</h2></div>
