@@ -173,6 +173,9 @@ class XboxGamepad(Node):
         self.calibration_arm = False
         self.gear_index = 0
         self.wait_neutral = False
+        self._open_retry_tick = 0
+        self._cal_pub_tick = 0
+        self._last_cal_sig = None
 
         self.cmd_vel_pub = self.create_publisher(Twist, '/joy/cmd_vel', 1)
         self.raw_wheels_pub = self.create_publisher(Twist, '/joy/raw_wheels', 1)
@@ -306,6 +309,17 @@ class XboxGamepad(Node):
             and abs(self.raw_left - target_left) <= 1e-3
             and abs(self.raw_right - target_right) <= 1e-3
         )
+        sig = (
+            self.fd is not None, self.mode, self.calibration_arm, self.gear_index,
+            round(target_left, 4), round(target_right, 4),
+            round(self.raw_left, 4), round(self.raw_right, 4),
+            settled, braking, self.wait_neutral,
+        )
+        self._cal_pub_tick += 1
+        if sig == self._last_cal_sig and self._cal_pub_tick < 5:
+            return
+        self._last_cal_sig = sig
+        self._cal_pub_tick = 0
         payload = {
             'connected': self.fd is not None,
             'mode': self.mode,
@@ -344,11 +358,16 @@ class XboxGamepad(Node):
 
     def _tick(self):
         if self.fd is None:
-            self._open_device()
+            self._open_retry_tick += 1
+            if self._open_retry_tick >= 50:
+                self._open_retry_tick = 0
+                self._open_device()
             if self.fd is None:
-                self.connection_pub.publish(Bool(data=False))
-                self._publish_cal_state(0.0, 0.0, False)
+                if self._open_retry_tick in (1, 25):
+                    self.connection_pub.publish(Bool(data=False))
+                    self._publish_cal_state(0.0, 0.0, False)
                 return
+            self._open_retry_tick = 0
         if not self._poll_events():
             self.connection_pub.publish(Bool(data=False))
             self._publish_cal_state(0.0, 0.0, False)

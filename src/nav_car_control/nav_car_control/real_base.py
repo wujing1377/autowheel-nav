@@ -105,6 +105,8 @@ class RealBase(Node):
         self.trim_left_pm = TRIM_DEFAULT_PM
         self.trim_right_pm = TRIM_DEFAULT_PM
         self.trim_pub_tick = 0
+        self.status_pub_tick = 0
+        self.last_status_sig = None
         self.stop_latched = False
         self.coast = False
         self.manual = False
@@ -406,15 +408,21 @@ class RealBase(Node):
 
     def _publish_status(self, mode, left=0, right=0):
         connected = mode is not None
-        self.link_pub.publish(Bool(data=connected))
-        self.stop_pub.publish(Bool(data=self.stop_latched))
-        self.joy_active_pub.publish(Bool(data=self.joy_takeover))
         joy_state = ('awaiting_start' if self.joy_takeover else 'released') if self.joy_connected else 'disconnected'
-        self.joy_state_pub.publish(String(data=joy_state))
         self.trim_pub_tick += 1
         if self.trim_pub_tick >= 25:
             self.trim_pub_tick = 0
             self._publish_trim()
+        sig = (connected, mode, left, right, self.stop_latched, self.joy_takeover, joy_state)
+        self.status_pub_tick += 1
+        if sig == self.last_status_sig and self.status_pub_tick < 10:
+            return
+        self.last_status_sig = sig
+        self.status_pub_tick = 0
+        self.link_pub.publish(Bool(data=connected))
+        self.stop_pub.publish(Bool(data=self.stop_latched))
+        self.joy_active_pub.publish(Bool(data=self.joy_takeover))
+        self.joy_state_pub.publish(String(data=joy_state))
         if not connected:
             self.state_pub.publish(String(data='DISCONNECTED'))
             return

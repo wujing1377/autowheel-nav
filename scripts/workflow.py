@@ -501,7 +501,11 @@ class Workflow:
                 'separate_wheels': 'wheel_curves' in document,
                 'model': document.get('model', ''), 'wheel_curves': document.get('wheel_curves', {})}
 
-    def artifacts(self):
+    def artifacts(self, force=False):
+        now = time.monotonic()
+        cached = getattr(self, '_artifacts_cache', None)
+        if not force and cached is not None and now - getattr(self, '_artifacts_at', 0.0) < 5.0:
+            return cached
         calibrations, maps = [], []
         candidates = list((self.root / 'log/workflow_runs').glob('*/drive.json'))
         for path in (self.root / 'log/workflow_e2e').glob('wheel-calibration-*/drive.json'):
@@ -536,7 +540,10 @@ class Workflow:
                                  'geo_reference': metadata.get('geo_reference')})
             except (OSError, ValueError, KeyError, TypeError):
                 continue
-        return {'calibrations': calibrations, 'maps': maps}
+        result = {'calibrations': calibrations, 'maps': maps}
+        self._artifacts_cache = result
+        self._artifacts_at = now
+        return result
 
     def experiment_result(self, session):
         if not session:
@@ -642,9 +649,15 @@ class Workflow:
         return payload
 
     def access_info(self):
+        cached = getattr(self, '_access_urls', None)
+        if isinstance(cached, dict):
+            return dict(cached)
+        return {'urls': [], 'url': '', 'ssid': '', 'mode': ''}
+
+    def _refresh_access_info(self):
         now = time.monotonic()
-        if now - self._access_urls_at < 2.0 and isinstance(self._access_urls, dict):
-            return dict(self._access_urls)
+        if now - getattr(self, '_access_urls_at', 0.0) < 10.0 and isinstance(getattr(self, '_access_urls', None), dict):
+            return
         port = ((self.links.get('hardware') if self.hardware else self.links.get('simulation')) or [8080])[0] or 8080
         urls = []
         wifi_name = ''
@@ -680,10 +693,8 @@ class Workflow:
                     break
         except (OSError, subprocess.SubprocessError):
             pass
-        result = {'urls': urls, 'url': urls[0] if urls else '', 'ssid': wifi_name, 'mode': wifi_mode}
-        self._access_urls = result
+        self._access_urls = {'urls': urls, 'url': urls[0] if urls else '', 'ssid': wifi_name, 'mode': wifi_mode}
         self._access_urls_at = now
-        return dict(result)
 
     def emit(self, name, **details):
         with self.lock:
@@ -1852,12 +1863,14 @@ class Workflow:
                     self.status = 'error'
                 self.error = str(error)
         finally:
+            self._artifacts_at = 0.0
             with self.lock:
                 self.action = None
                 self.busy = False
 
     def monitor(self):
         while not self.closed:
+            self._refresh_access_info()
             time.sleep(.5)
             with self.lock:
                 armed = bool(

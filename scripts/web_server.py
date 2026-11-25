@@ -270,16 +270,16 @@ def map_info(msg):
 def map_png(msg, costmap=False):
     width = msg.info.width
     height = msg.info.height
-    rows = []
-    for y in range(height - 1, -1, -1):
-        row = bytearray([0])
-        for x in range(width):
-            value = msg.data[y * width + x]
-            row.append((0 if value < 0 else value) if costmap else (40 if value == 0 else (140 if value > 0 else 13)))
-        rows.append(bytes(row))
+    grid = np.asarray(msg.data, dtype=np.int8).reshape((height, width))[::-1]
+    buf = np.empty((height, width + 1), dtype=np.uint8)
+    buf[:, 0] = 0
+    if costmap:
+        buf[:, 1:] = np.where(grid < 0, 0, grid).astype(np.uint8)
+    else:
+        buf[:, 1:] = np.where(grid == 0, 40, np.where(grid > 0, 140, 13)).astype(np.uint8)
     ihdr = struct.pack('>IIBBBBB', width, height, 8, 0, 0, 0, 0)
     return (b'\x89PNG\r\n\x1a\n' + png_chunk(b'IHDR', ihdr) +
-            png_chunk(b'IDAT', zlib.compress(b''.join(rows), 6)) + png_chunk(b'IEND', b''))
+            png_chunk(b'IDAT', zlib.compress(buf.tobytes(), 1)) + png_chunk(b'IEND', b''))
 
 
 class DashboardHandler(http.server.SimpleHTTPRequestHandler):

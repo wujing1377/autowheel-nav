@@ -105,9 +105,12 @@ public:
     cloud_sub_ = create_subscription<sensor_msgs::msg::PointCloud2>(
       "/lidar_16/points", cloud_qos,
       std::bind(&NdtNode::on_cloud, this, std::placeholders::_1));
+    rclcpp::SubscriptionOptions sensor_options;
+    sensor_group_ = create_callback_group(rclcpp::CallbackGroupType::MutuallyExclusive);
+    sensor_options.callback_group = sensor_group_;
     imu_sub_ = create_subscription<sensor_msgs::msg::Imu>(
       "/imu/data", sensor_qos,
-      std::bind(&NdtNode::on_imu, this, std::placeholders::_1));
+      std::bind(&NdtNode::on_imu, this, std::placeholders::_1), sensor_options);
     rclcpp::SubscriptionOptions initial_options;
     initial_group_ = create_callback_group(rclcpp::CallbackGroupType::MutuallyExclusive);
     initial_options.callback_group = initial_group_;
@@ -117,7 +120,8 @@ public:
     use_ekf_prediction_ = declare_parameter<bool>("use_ekf_prediction", false);
     if (use_ekf_prediction_) {
       prediction_sub_ = create_subscription<nav_msgs::msg::Odometry>("/ekf/odom", 10,
-        [this](const nav_msgs::msg::Odometry::SharedPtr msg) { prediction_buffer_.push(*msg); });
+        [this](const nav_msgs::msg::Odometry::SharedPtr msg) { prediction_buffer_.push(*msg); },
+        sensor_options);
     }
     survey_sub_ = create_subscription<geometry_msgs::msg::PoseStamped>(
       "/survey_pose", 10,
@@ -1758,6 +1762,7 @@ private:
   rclcpp::Publisher<nav_msgs::msg::OccupancyGrid>::SharedPtr grid_pub_;
   rclcpp::Publisher<std_msgs::msg::String>::SharedPtr initial_progress_pub_;
   rclcpp::CallbackGroup::SharedPtr initial_group_;
+  rclcpp::CallbackGroup::SharedPtr sensor_group_;
   std::mutex initial_mutex_;
   std::atomic<uint64_t> initial_generation_{0};
   uint64_t active_initial_generation_{0};
@@ -1833,7 +1838,7 @@ private:
 
 int main(int argc, char ** argv) {
   rclcpp::init(argc, argv);
-  rclcpp::executors::MultiThreadedExecutor executor(rclcpp::ExecutorOptions(), 2);
+  rclcpp::executors::MultiThreadedExecutor executor(rclcpp::ExecutorOptions(), 3);
   auto node = std::make_shared<NdtNode>();
   executor.add_node(node);
   executor.spin();
