@@ -728,7 +728,13 @@ class DriveCalibrator(Node):
         diff_pct = round((ratio - 1.0) * 100.0, 2)
 
         # Build post-trim symmetric linear wheel speed curve
-        primary_segs = [s for s in segs if s['kind'] in ('forward', 'reverse', 'composite')] or segs
+        primary_segs = [
+            s for s in segs
+            if s['kind'] in (
+                'forward', 'reverse', 'composite',
+                'composite_fwd_left', 'composite_fwd_right', 'composite_rev_left', 'composite_rev_right',
+            )
+        ] or segs
         bins = {}
         for s in primary_segs:
             for duty_key, speed_key, pm in (
@@ -852,6 +858,10 @@ class DriveCalibrator(Node):
             kind = 'spin_ccw'
         elif tgt[0] > 0 and tgt[1] < 0:
             kind = 'spin_cw'
+        elif tgt[0] > 0 and tgt[1] > 0:
+            kind = 'composite_fwd_left' if tgt[0] < tgt[1] else 'composite_fwd_right'
+        elif tgt[0] < 0 and tgt[1] < 0:
+            kind = 'composite_rev_left' if tgt[0] > tgt[1] else 'composite_rev_right'
         else:
             kind = 'composite'
         dur = plateau[-1]['time_s'] - plateau[0]['time_s']

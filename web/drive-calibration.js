@@ -24,6 +24,10 @@ const kindLabels = {
   reverse: '倒车',
   spin_ccw: '左旋',
   spin_cw: '右旋',
+  composite_fwd_left: '前左弯',
+  composite_fwd_right: '前右弯',
+  composite_rev_left: '后左弯',
+  composite_rev_right: '后右弯',
   composite: '复合转弯',
 };
 
@@ -93,8 +97,9 @@ function showSegments(segments) {
   const body = table.createTBody();
   for (const seg of list.slice().reverse()) {
     const tr = body.insertRow();
+    const kind = resolveKind(seg);
     tr.insertCell().textContent = String(seg.index);
-    tr.insertCell().textContent = kindLabels[seg.kind] || seg.kind;
+    tr.insertCell().textContent = kindLabels[kind] || kind;
     tr.insertCell().textContent = Math.round(seg.gear_duty * 100) + '%';
     tr.insertCell().textContent = seg.duration_s.toFixed(1) + 's';
     tr.insertCell().textContent = seg.speed_mps.toFixed(2);
@@ -153,9 +158,21 @@ const matrixRows = [
   { kind: 'reverse', label: '倒车' },
   { kind: 'spin_ccw', label: '左旋' },
   { kind: 'spin_cw', label: '右旋' },
-  { kind: 'composite', label: '复合' },
+  { kind: 'composite_fwd_left', label: '前左弯' },
+  { kind: 'composite_fwd_right', label: '前右弯' },
+  { kind: 'composite_rev_left', label: '后左弯' },
+  { kind: 'composite_rev_right', label: '后右弯' },
 ];
 let previousMatrix = '';
+
+function resolveKind(seg) {
+  if (seg.kind !== 'composite') return seg.kind;
+  const l = seg.target_left ?? seg.left_duty;
+  const r = seg.target_right ?? seg.right_duty;
+  if (l > 0 && r > 0) return l < r ? 'composite_fwd_left' : 'composite_fwd_right';
+  if (l < 0 && r < 0) return l > r ? 'composite_rev_left' : 'composite_rev_right';
+  return 'composite';
+}
 
 function showMatrix(gears, activeGear, isRaw, segments) {
   const list = gears?.length ? gears : [0.2, 0.4, 0.6, 0.8, 1.0];
@@ -169,12 +186,13 @@ function showMatrix(gears, activeGear, isRaw, segments) {
   const lookup = new Map();
   for (const seg of segList) {
     const pct = Math.round(seg.gear_duty * 100);
-    const key = `${seg.kind}:${pct}`;
+    const key = `${resolveKind(seg)}:${pct}`;
     const prev = lookup.get(key) || [];
     prev.push(seg);
     lookup.set(key, prev);
   }
-  byId('matrix-count').textContent = `${segList.length} 项已测 · 乱序可覆盖`;
+  const totalCells = matrixRows.length * list.length;
+  byId('matrix-count').textContent = `${lookup.size}/${totalCells} 已测 · 乱序可覆盖`;
 
   const table = byId('cal-matrix');
   const thead = document.createElement('thead');

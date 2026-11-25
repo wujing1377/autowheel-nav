@@ -110,7 +110,7 @@ button { min-height: 42px; padding: 8px 15px; border-radius: 10px; font-size: .9
 .cal-matrix { width: 100%; border-collapse: separate; border-spacing: 3px; margin-top: 0 !important; font-variant-numeric: tabular-nums; table-layout: fixed; }
 .cal-matrix th, .cal-matrix td { text-align: center !important; padding: 5px 2px !important; border-radius: 7px; font-size: .8rem; border-bottom: none !important; }
 .cal-matrix thead th { color: var(--muted); font-weight: 700; background: #172224; }
-.cal-matrix thead th:first-child { width: 58px; }
+.cal-matrix thead th:first-child { width: 64px; }
 .cal-matrix thead th.active-col { color: #10241e; background: var(--accent); }
 .cal-matrix tbody th { text-align: left !important; padding: 5px 6px !important; color: #cfdcdc; font-weight: 680; background: #172224; white-space: nowrap; }
 .cal-matrix td.cell { background: #162022; color: #5b6e70; border: 1px solid #223032; font-weight: 650; }
@@ -200,7 +200,7 @@ aside .panel + .panel { margin-top: 12px; }
   .cal-hero { padding: 11px 12px; }
   .cal-hero-mode { font-size: 1.1rem; }
   .cal-hero-gear { font-size: 1.85rem; }
-  .cal-matrix thead th:first-child { width: 44px; }
+  .cal-matrix thead th:first-child { width: 52px; }
   .cal-matrix th, .cal-matrix td { font-size: .74rem; padding: 4px 1px !important; }
   aside .panel + .panel, aside .message { margin-top: 0; }
 }
