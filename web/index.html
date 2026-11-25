@@ -9,100 +9,217 @@
   <script type="module" src="/drive-calibration.js"></script>
 </head>
 <body class="session-page cal-page">
-  <header class="topbar"><span class="brand">轮椅工作台</span><div class="drive-actions">
-    <span id="joy-status" class="status" hidden>正在读取手柄状态</span>
-    <button id="finish" class="secondary" type="button">结束会话</button>
-  </div></header>
-  <main class="session">
-    <div class="session-heading">
-      <h1>油门标定</h1>
-      <div class="status-row">
-        <span class="status" id="tracking">等待定位</span>
-        <span class="status" id="ndt-latency-pill">NDT 延迟 —</span>
-        <span class="status" id="base-status">底盘待命</span>
+  <header class="topbar">
+    <div class="tb-left">
+      <div class="brand-mark" aria-hidden="true">
+        <svg viewBox="0 0 16 16" fill="none" stroke="#38BDF8" stroke-width="1.5">
+          <circle cx="8" cy="8" r="5.5" opacity="0.45"/>
+          <path d="M8 2.5V8L12 10.5" stroke-linecap="round"/>
+          <circle cx="8" cy="8" r="1.5" fill="#38BDF8"/>
+        </svg>
+      </div>
+      <span id="m-ndt-dot" class="dot m-inline"></span>
+      <div class="breadcrumb">
+        <span class="root">轮椅工作台</span>
+        <span class="sep">/</span>
+        <span class="curr">油门标定</span>
+      </div>
+      <span id="stage-pill" class="tag-pill">局部建图</span>
+      <span id="m-ndt-val" class="mono muted m-inline" style="font-size:11.5px">—</span>
+    </div>
+
+    <div class="health-strip">
+      <button id="ndt-latency-pill" class="health-chip clickable" type="button">
+        <span id="ndt-latency-dot" class="dot"></span>
+        <span>NDT</span>
+        <strong id="ndt-latency-val" class="mono">—</strong>
+        <svg class="mini-spark" viewBox="0 0 34 14" aria-hidden="true">
+          <polyline id="ndt-mini-spark" fill="none" stroke="#34D399" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round" points=""/>
+        </svg>
+      </button>
+      <div class="health-div"></div>
+      <div class="health-chip">
+        <span id="base-status-dot" class="dot"></span>
+        <span id="base-status-text">底盘</span>
+      </div>
+      <div class="health-div"></div>
+      <div class="health-chip">
+        <span id="joy-dot" class="dot"></span>
+        <span id="joy-status">手柄</span>
       </div>
     </div>
-    <div class="workspace">
-      <section class="viewport" aria-label="实时地图">
-        <canvas id="map" aria-label="实时点云与定位轨迹"></canvas>
-        <div class="layers">
-          <label><input type="checkbox" id="show-cloud" checked><span class="dot cloud"></span>3D 点云</label>
-          <label><input type="checkbox" id="show-scans" checked><span class="dot scans"></span>N10 扫描</label>
-          <label><input type="checkbox" id="show-nav-scan" checked><span class="dot navscan"></span>C16 切片</label>
-          <label><input type="checkbox" id="show-path" checked><span class="dot trace"></span>定位轨迹</label>
-        </div>
-        <div id="cal-hud" class="cal-hud" hidden>
-          <span id="hud-mode" class="cal-hud-mode">B 普通驾驶</span>
-          <span id="hud-gear" class="cal-hud-gear">20%</span>
-          <span id="hud-state" class="cal-hud-state">按 A 标定</span>
-        </div>
-        <button type="button" id="center" class="secondary">回到车体</button>
-        <span id="scale" class="scale"></span>
-      </section>
-      <aside>
-        <section class="panel drive-panel" id="drive-panel" hidden>
-          <h2 id="drive-title">第一步 · 局部建图</h2>
-          <p id="drive-instruction" class="muted">先用手柄 B（普通驾驶 · 速度模式）或手推建立临时局部地图，地图够用后点击「确认局部地图」。</p>
-          <div id="map-stage-bar" class="map-stage-bar">
-            <button type="button" class="primary" id="lock-map" hidden>确认局部地图（切定位）</button>
-            <button type="button" class="secondary" id="unlock-map" hidden>返回继续建图</button>
-          </div>
-          <div id="manual-cal-box" hidden>
-            <div id="cal-hero" class="cal-hero">
-              <div>
-                <div class="cal-hero-label">当前手柄模式</div>
-                <div id="joy-mode-badge" class="cal-hero-mode">B 普通驾驶</div>
-              </div>
-              <div>
-                <div class="cal-hero-label" style="text-align:right">当前档位</div>
-                <div id="gear-badge" class="cal-hero-gear">20%</div>
-              </div>
-            </div>
-            <div id="manual-live" class="cal-live-banner">等待推杆…</div>
-            <div class="cal-metrics">
-              <div class="cal-metric">
-                <div class="cal-metric-label">实时线速度</div>
-                <div id="live-speed" class="cal-metric-value">0.00 m/s</div>
-              </div>
-              <div class="cal-metric">
-                <div class="cal-metric-label">实时角速度</div>
-                <div id="live-yaw" class="cal-metric-value">0.0 °/s</div>
-              </div>
-            </div>
-            <div class="cal-matrix-wrap">
-              <div class="cal-matrix-head">
-                <strong>标定完成矩阵</strong>
-                <span id="matrix-count">0 项已测（同项覆盖）</span>
-              </div>
-              <table id="cal-matrix" class="cal-matrix" aria-label="档位与项目完成矩阵"></table>
-            </div>
-            <div id="trim-summary" class="cal-trim-big">ESP32 NVS 配平：读取中…</div>
-          </div>
-          <div id="drive-actions" class="drive-actions">
-            <button type="button" class="secondary" id="undo-drive" hidden>撤销上一段</button>
-            <button type="button" class="secondary" id="clear-drive" hidden>清空重测</button>
-            <button type="button" class="primary" id="apply-drive" hidden>应用标定（写 NVS + 生效曲线）</button>
-          </div>
-          <details id="drive-segments" hidden open>
-            <summary>有效平直段 (<span id="seg-count">0</span> · 同动作同档位以最新为准)</summary>
-            <div id="segment-table"></div>
-          </details>
-          <details id="drive-results" hidden open>
-            <summary>左右配平与速度曲线</summary>
-            <div id="curve-tables"></div>
-          </details>
-        </section>
-        <section class="panel telemetry-panel" id="telemetry-panel" aria-label="系统遥测与延迟"></section>
-        <section class="panel pose" id="pose-panel">
-          <div class="panel-heading"><h2>当前位姿</h2></div>
-          <dl><div><dt>X</dt><dd id="pose-x">—</dd></div><div><dt>Y</dt><dd id="pose-y">—</dd></div>
-            <div><dt>本地航向</dt><dd id="pose-yaw">—</dd></div><div><dt>关键帧</dt><dd id="keyframes">—</dd></div>
-            <div id="geo-direction" hidden><dt>地理方位 · 真北</dt><dd id="geo-bearing">—</dd></div></dl>
-          <p id="gnss-status" class="sensor-status" hidden></p>
-        </section>
-        <p class="message" id="message" role="status"></p>
-      </aside>
+
+    <div class="tb-right">
+      <button id="mobile-url-btn" class="btn-ghost" type="button">手机端</button>
+      <div id="mobile-url-popover" class="mobile-popover" hidden>
+        <span id="mobile-url-ssid" class="mobile-popover-ssid">局域网</span>
+        <span id="mobile-url-value" class="mobile-popover-url mono">—</span>
+      </div>
+      <button id="finish" class="btn-ghost" type="button">结束</button>
     </div>
+  </header>
+
+  <p class="toast-msg" id="message" role="status"></p>
+
+  <!-- Mobile Field Hero (Hidden on Desktop) -->
+  <section id="m-hero" class="m-hero">
+    <div class="m-hero-top">
+      <div style="display:flex;flex-direction:column;gap:5px">
+        <span id="m-mode" class="ci-tag" style="font-size:12px">局部建图</span>
+        <span class="ci-rec" style="font-size:14px"><span class="rec-pulse"></span><span id="m-rec">等待定位</span></span>
+      </div>
+      <div id="m-gear" class="m-hero-gear mono">—</div>
+    </div>
+    <div class="m-hero-stats">
+      <div>
+        <div class="ci-metric-lbl">线速度</div>
+        <div id="m-speed" class="ci-metric-val mono" style="font-size:21px">0.00<span>m/s</span></div>
+      </div>
+      <div>
+        <div class="ci-metric-lbl">角速度</div>
+        <div id="m-yaw" class="ci-metric-val mono" style="font-size:21px">0.0<span>°/s</span></div>
+      </div>
+    </div>
+  </section>
+
+  <!-- Mobile Segmented Switcher (Hidden on Desktop) -->
+  <nav id="m-seg" class="m-seg" aria-label="视图切换">
+    <button type="button" class="m-seg-btn active" data-mview="main">矩阵 <span id="m-matrix-count" class="mono muted" style="font-size:11px">0/40</span></button>
+    <button type="button" class="m-seg-btn" data-mview="map">地图</button>
+    <button type="button" class="m-seg-btn" data-mview="telemetry">遥测</button>
+  </nav>
+
+  <main class="workbench" id="workbench" data-mobile-view="main">
+    <section class="viewport" aria-label="实时地图">
+      <canvas id="map" aria-label="实时点云与定位轨迹"></canvas>
+
+      <div class="vp-top-left">
+        <label class="layer-chip glass"><input type="checkbox" id="show-cloud" checked><span class="sw" style="background:#38BDF8"></span>点云</label>
+        <label class="layer-chip glass"><input type="checkbox" id="show-scans" checked><span class="sw" style="background:#F59E0B"></span>N10</label>
+        <label class="layer-chip glass"><input type="checkbox" id="show-path" checked><span class="sw" style="background:#34D399"></span>轨迹</label>
+        <label class="layer-chip glass"><input type="checkbox" id="show-nav-scan"><span class="sw" style="background:#F472B6"></span>切片</label>
+      </div>
+
+      <div class="vp-bottom-left">
+        <div class="scale-pill glass mono"><span id="scale-bar" class="scale-bar-line"></span><span id="scale-text">1 m</span></div>
+        <div class="pose-pill glass mono">
+          <span>X<b id="pose-x">—</b></span>
+          <span>Y<b id="pose-y">—</b></span>
+          <span>θ<b id="pose-yaw">—</b></span>
+        </div>
+      </div>
+
+      <!-- Phase 1 Floating Lock Pill -->
+      <div id="phase-lock-pill" class="phase-lock-pill glass">
+        <div class="phase-lock-meta">
+          <span class="dot cyan"></span>
+          <span>局部建图 · <strong id="phase-kf" class="mono">0</strong> KF</span>
+        </div>
+        <button id="lock-map" class="btn-primary" type="button" disabled>锁定地图</button>
+      </div>
+
+      <!-- Phase 2 Single Unified Calibration Instrument HUD (Desktop) -->
+      <div id="cal-hud" class="cal-instrument glass" hidden>
+        <div class="ci-mode">
+          <span id="hud-mode" class="ci-tag">B · 普通驾驶</span>
+          <span class="ci-rec"><span class="rec-pulse"></span><span id="hud-state">待命</span></span>
+        </div>
+        <div id="hud-gear" class="ci-gear mono">20%</div>
+        <div class="ci-div"></div>
+        <div class="ci-metric">
+          <span class="ci-metric-lbl">线速度</span>
+          <span id="live-speed" class="ci-metric-val mono">0.00<span>m/s</span></span>
+        </div>
+        <div class="ci-metric">
+          <span class="ci-metric-lbl">角速度</span>
+          <span id="live-yaw" class="ci-metric-val mono">0.0<span>°/s</span></span>
+        </div>
+      </div>
+
+      <div class="vp-bottom-right">
+        <button type="button" id="center" class="vp-fab glass" title="回到车体" aria-label="回到车体">
+          <svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5">
+            <circle cx="8" cy="8" r="4.5"/><path d="M8 1.5V3.5M8 12.5V14.5M1.5 8H3.5M12.5 8H14.5" stroke-linecap="round"/>
+          </svg>
+        </button>
+      </div>
+    </section>
+
+    <aside class="inspector">
+      <nav class="insp-tabs" role="tablist">
+        <button type="button" class="insp-tab active" data-tab="cal">标定 <span id="tab-matrix-count" class="tab-badge mono">0/40</span></button>
+        <button type="button" class="insp-tab" data-tab="curves">曲线</button>
+        <button type="button" class="insp-tab" data-tab="telemetry">遥测</button>
+      </nav>
+
+      <div class="insp-body">
+        <!-- TAB 1: CALIBRATION MATRIX -->
+        <section id="pane-cal" class="insp-pane">
+          <div class="stepper">
+            <div class="step-chain">
+              <span id="step-map" class="step-curr">局部建图</span>
+              <span class="step-arrow">→</span>
+              <span id="step-cal" class="step-dim">实车标定</span>
+            </div>
+            <button type="button" id="unlock-map" class="link-btn" hidden>返回建图</button>
+          </div>
+
+          <div class="gear-block">
+            <div class="sec-head"><span class="sec-title">档位</span></div>
+            <div id="gear-strip" class="gear-strip mono">
+              <div class="gear-cell" data-gear="20">20%</div>
+              <div class="gear-cell" data-gear="40">40%</div>
+              <div class="gear-cell" data-gear="60">60%</div>
+              <div class="gear-cell" data-gear="80">80%</div>
+              <div class="gear-cell" data-gear="100">100%</div>
+            </div>
+          </div>
+
+          <div>
+            <div class="sec-head">
+              <span class="sec-title">完成矩阵</span>
+              <span id="matrix-count" class="sec-meta mono">0 / 40</span>
+            </div>
+            <div class="prog-track"><div id="matrix-prog" class="prog-fill" style="width:0%"></div></div>
+            <table id="cal-matrix" class="matrix mono" aria-label="档位与项目完成矩阵"></table>
+          </div>
+
+          <div id="cell-detail" class="cell-detail mono" hidden>
+            <strong id="cell-detail-title">—</strong>
+            <span id="cell-detail-val">—</span>
+          </div>
+
+          <div class="trim-card">
+            <div class="sec-head" style="margin-bottom:0">
+              <span class="sec-title">ESP32 配平</span>
+              <span id="trim-delta" class="trim-delta mono" hidden>—</span>
+            </div>
+            <div class="trim-row">
+              <span id="trim-rec" class="trim-val mono">—</span>
+              <span id="trim-now" class="trim-sub mono">—</span>
+            </div>
+          </div>
+        </section>
+
+        <!-- TAB 2: CURVES & SEGMENTS -->
+        <section id="pane-curves" class="insp-pane" hidden>
+          <div id="curve-tables"></div>
+          <div id="segment-table"></div>
+        </section>
+
+        <!-- TAB 3: SYSTEM TELEMETRY -->
+        <section id="pane-telemetry" class="insp-pane" hidden>
+          <div id="telemetry-panel" class="insp-pane" style="padding:0;border:0;background:transparent"></div>
+        </section>
+      </div>
+
+      <footer id="drive-actions" class="insp-footer">
+        <button type="button" class="btn-ghost" id="undo-drive" disabled>撤销</button>
+        <button type="button" class="btn-ghost" id="clear-drive" disabled>清空</button>
+        <button type="button" class="btn-primary btn-lg" id="lock-map-mobile" hidden style="flex:1">锁定地图</button>
+        <button type="button" class="btn-primary btn-lg" id="apply-drive" style="flex:1" disabled>应用标定</button>
+      </footer>
+    </aside>
   </main>
 </body>
 </html>

@@ -1,75 +1,100 @@
 import { byId } from './workbench.js';
 
 const baseStateMap = {
-  READY: { text: '底盘就绪', level: 'online' },
-  RUNNING: { text: '底盘就绪', level: 'online' },
-  ESTOP_OPEN: { text: '物理急停断开', level: 'error' },
-  ESTOP_LATCHED: { text: '急停锁存', level: 'error' },
-  DISCONNECTED: { text: '底盘未连接', level: 'error' },
-};
-
-const joyStateMap = {
-  disconnected: '手柄未连接',
-  released: '运控可接管',
-  awaiting_start: '手柄占用中',
-};
-
-const mapStateMap = {
-  empty: '空地图',
-  session: '临时局部图',
-  dirty: '建图中 (未保存)',
-  frozen: '已锁定参考图',
-  saved: '已保存',
+  READY: { text: '底盘', level: 'online', detail: 'READY' },
+  RUNNING: { text: '底盘', level: 'online', detail: 'RUNNING' },
+  ESTOP_OPEN: { text: '急停断开', level: 'error', detail: 'ESTOP_OPEN' },
+  ESTOP_LATCHED: { text: '急停锁存', level: 'error', detail: 'ESTOP_LATCHED' },
+  DISCONNECTED: { text: '底盘离线', level: 'error', detail: 'OFFLINE' },
 };
 
 function fmtCount(n) {
-  return Number.isFinite(n) ? Math.round(n).toLocaleString('en-US') : '—';
+  if (!Number.isFinite(n)) return '—';
+  if (n >= 1000) return `${(n / 1000).toFixed(1)}k`;
+  return String(Math.round(n));
 }
 
 function buildPanel(panel) {
   if (!panel || panel.dataset.built) return;
   panel.dataset.built = '1';
   panel.innerHTML = `
-    <div class="panel-heading telemetry-head">
-      <h2>系统遥测与 NDT 延迟</h2>
-      <span id="tel-ndt-meta" class="muted">等待匹配</span>
+    <div class="chart-card">
+      <div class="sec-head">
+        <span class="sec-title">NDT 延迟</span>
+        <span id="tel-ndt-meta" class="sec-meta mono">—</span>
+      </div>
+      <div class="chart-kpi-row">
+        <div class="ckpi-group">
+          <div class="ckpi">
+            <span class="ckpi-lbl"><span class="dot ok"></span>配准</span>
+            <span id="tel-exec" class="ckpi-val mono">—</span>
+          </div>
+          <div class="ckpi">
+            <span class="ckpi-lbl"><span class="dot cyan"></span>总延迟</span>
+            <span id="tel-latency" class="ckpi-val mono">—</span>
+          </div>
+        </div>
+        <div class="ckpi-sub mono">
+          <div>峰值 <b id="tel-peak">—</b></div>
+          <div>位姿龄 <b id="tel-age">—</b></div>
+        </div>
+      </div>
+      <canvas id="tel-ndt-canvas" height="112" aria-label="NDT 延迟曲线"></canvas>
     </div>
-    <div class="tel-chart-box">
-      <div class="tel-legend">
-        <span class="tel-legend-item"><i class="tel-swatch exec"></i>配准耗时 <strong id="tel-exec">—</strong></span>
-        <span class="tel-legend-item"><i class="tel-swatch latency"></i>总延迟 <strong id="tel-latency">—</strong></span>
-        <span class="tel-legend-right">峰值 <strong id="tel-peak">—</strong> · 位姿龄 <strong id="tel-age">—</strong></span>
+
+    <div class="kpi-grid">
+      <div class="kpi-tile">
+        <span class="kpi-tile-lbl">TP / NVTL</span>
+        <span id="tel-quality" class="kpi-tile-val mono">—</span>
+        <span id="tel-quality-sub" class="kpi-tile-sub mono">—</span>
       </div>
-      <canvas id="tel-ndt-canvas" height="104" aria-label="NDT 耗时与端到端延迟实时曲线"></canvas>
+      <div class="kpi-tile">
+        <span class="kpi-tile-lbl">EKF 采纳</span>
+        <span id="tel-ekf" class="kpi-tile-val mono">—</span>
+        <span id="tel-ekf-sub" class="kpi-tile-sub mono">—</span>
+      </div>
+      <div class="kpi-tile">
+        <span class="kpi-tile-lbl">底盘</span>
+        <span id="tel-base" class="kpi-tile-val">—</span>
+        <span id="tel-base-sub" class="kpi-tile-sub mono">—</span>
+      </div>
+      <div class="kpi-tile">
+        <span class="kpi-tile-lbl">点云</span>
+        <span id="tel-map-stats" class="kpi-tile-val mono">—</span>
+        <span id="tel-map-sub" class="kpi-tile-sub mono">—</span>
+      </div>
     </div>
-    <div class="tel-grid">
-      <div class="tel-card">
-        <div class="tel-label">匹配质量 · EKF</div>
-        <div id="tel-quality" class="tel-value">—</div>
-        <div id="tel-quality-sub" class="tel-sub">等待诊断流…</div>
-      </div>
-      <div class="tel-card">
-        <div class="tel-label">底盘与急停</div>
-        <div id="tel-base" class="tel-value">—</div>
-        <div id="tel-base-sub" class="tel-sub">—</div>
-      </div>
-      <div class="tel-card tel-wide">
-        <div class="tel-label">传感器帧率与在线</div>
-        <div id="tel-sensors" class="tel-chips"></div>
-      </div>
-      <div class="tel-card tel-wide">
-        <div class="tel-label">点云规模与地图状态</div>
-        <div id="tel-map-stats" class="tel-value">—</div>
-        <div id="tel-map-sub" class="tel-sub">—</div>
-      </div>
+
+    <div>
+      <div class="sec-head"><span class="sec-title">传感器</span></div>
+      <div id="tel-sensors" class="sensor-list"></div>
     </div>
   `;
+}
+
+function updateMiniSpark(history) {
+  const poly = byId('ndt-mini-spark');
+  if (!poly) return;
+  const vals = (history || []).slice(-12).map(r => r?.[0]).filter(v => Number.isFinite(v));
+  if (vals.length < 2) {
+    poly.setAttribute('points', '');
+    return;
+  }
+  const max = Math.max(...vals, 60);
+  const pts = vals.map((v, i) => {
+    const x = 1 + (i / (vals.length - 1)) * 32;
+    const y = 12 - Math.min(1, Math.max(0, v / max)) * 10;
+    return `${x.toFixed(1)},${y.toFixed(1)}`;
+  }).join(' ');
+  poly.setAttribute('points', pts);
+  const last = vals.at(-1);
+  poly.setAttribute('stroke', last >= 100 ? '#EF4444' : last >= 55 ? '#F59E0B' : '#34D399');
 }
 
 function drawLatencyChart(canvas, history) {
   if (!canvas) return;
   const width = canvas.clientWidth;
-  const height = canvas.clientHeight || 104;
+  const height = canvas.clientHeight || 112;
   if (!width || !height) return;
   const dpr = window.devicePixelRatio || 1;
   const pw = Math.round(width * dpr);
@@ -82,51 +107,41 @@ function drawLatencyChart(canvas, history) {
   ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
   ctx.clearRect(0, 0, width, height);
 
-  const padL = 6;
-  const padR = 40;
+  const padL = 2;
+  const padR = 38;
   const padT = 10;
-  const padB = 14;
+  const padB = 10;
   const plotW = Math.max(40, width - padL - padR);
   const plotH = Math.max(30, height - padT - padB);
 
   const execVals = history.map(r => (Array.isArray(r) && Number.isFinite(r[0]) ? r[0] : null));
   const latVals = history.map(r => (Array.isArray(r) && Number.isFinite(r[1]) ? r[1] : null));
   const allVals = [...execVals, ...latVals].filter(v => v !== null && v >= 0);
-  const rawMax = allVals.length ? Math.max(...allVals, 105) : 120;
+  const rawMax = allVals.length ? Math.max(...allVals, 108) : 120;
   const yMax = Math.ceil(rawMax / 50) * 50;
   const yOf = val => padT + plotH - (Math.max(0, Math.min(yMax, val)) / yMax) * plotH;
 
-  // Horizontal grid + 100ms 10Hz budget line
-  ctx.font = '600 10px "Inter", system-ui, sans-serif';
+  ctx.font = '500 9.5px "JetBrains Mono", Consolas, monospace';
   ctx.textBaseline = 'middle';
   ctx.textAlign = 'right';
-  const ticks = yMax <= 150 ? [50, 100, yMax] : [Math.round(yMax / 2), 100, yMax];
-  const seen = new Set();
+  const ticks = yMax <= 150 ? [50, 100] : [Math.round(yMax / 2), 100];
   for (const ms of ticks) {
-    if (seen.has(ms) || ms <= 0) continue;
-    seen.add(ms);
     const y = yOf(ms);
     const isBudget = ms === 100;
     ctx.save();
-    ctx.strokeStyle = isBudget ? '#f4b67d70' : '#243436';
+    ctx.strokeStyle = isBudget ? 'rgba(245, 158, 11, 0.5)' : 'rgba(255, 255, 255, 0.06)';
     ctx.lineWidth = 1;
-    if (isBudget) ctx.setLineDash([4, 3]);
+    if (isBudget) ctx.setLineDash([3, 3]);
     ctx.beginPath();
     ctx.moveTo(padL, y);
     ctx.lineTo(padL + plotW, y);
     ctx.stroke();
     ctx.restore();
-    ctx.fillStyle = isBudget ? '#f4b67d' : '#6c8284';
-    ctx.fillText(`${ms}ms`, width - 4, y);
+    ctx.fillStyle = isBudget ? '#F59E0B' : '#556175';
+    ctx.fillText(`${ms}ms`, width - 2, y);
   }
 
-  if (!allVals.length) {
-    ctx.fillStyle = '#73898b';
-    ctx.font = '600 12px "Inter", "Noto Sans CJK SC", sans-serif';
-    ctx.textAlign = 'center';
-    ctx.fillText('等待 NDT 配准帧数据…', padL + plotW / 2, padT + plotH / 2);
-    return;
-  }
+  if (!allVals.length) return;
 
   const count = history.length;
   const xOf = idx => (count <= 1 ? padL + plotW : padL + (idx / (count - 1)) * plotW);
@@ -150,8 +165,9 @@ function drawLatencyChart(canvas, history) {
       ctx.fill();
     }
     ctx.strokeStyle = stroke;
-    ctx.lineWidth = 2;
+    ctx.lineWidth = 1.8;
     ctx.lineJoin = 'round';
+    ctx.lineCap = 'round';
     ctx.beginPath();
     pts.forEach(([px, py], i) => (i === 0 ? ctx.moveTo(px, py) : ctx.lineTo(px, py)));
     ctx.stroke();
@@ -162,17 +178,20 @@ function drawLatencyChart(canvas, history) {
         if (!color) return;
         ctx.fillStyle = color;
         ctx.beginPath();
-        ctx.arc(px, py, i === pts.length - 1 ? 3.4 : 2.3, 0, Math.PI * 2);
+        ctx.arc(px, py, i === pts.length - 1 ? 3 : 2.4, 0, Math.PI * 2);
         ctx.fill();
       });
     }
   };
 
-  plotSeries(latVals, '#7ebee8', null, (_v, last) => (last ? '#7ebee8' : null));
-  plotSeries(execVals, '#9fe6d3', ['#9fe6d333', '#9fe6d303'], (v, last) => {
-    if (v >= 100) return '#ff8e7a';
-    if (v >= 55) return '#f4b67d';
-    return last ? '#9fe6d3' : null;
+  plotSeries(latVals, '#38BDF8', ['rgba(56,189,248,0.2)', 'rgba(56,189,248,0)'], (v, last) => {
+    if (v >= 120) return '#EF4444';
+    return last ? '#38BDF8' : null;
+  });
+  plotSeries(execVals, '#34D399', null, (v, last) => {
+    if (v >= 100) return '#EF4444';
+    if (v >= 55) return '#F59E0B';
+    return last ? '#34D399' : null;
   });
 }
 
@@ -187,113 +206,112 @@ export function updateTelemetry(state, ids = {}) {
   const execMs = Number.isFinite(ndt.execution_ms) ? ndt.execution_ms : null;
   const latMs = Number.isFinite(ndt.latency_ms) && ndt.latency_ms >= 0 ? ndt.latency_ms : null;
   const ageMs = Number.isFinite(ndt.pose_age_ms) ? ndt.pose_age_ms : null;
+  const history = Array.isArray(ndt.history) ? ndt.history : [];
 
-  // 1. Top latency pill
-  const pill = byId(ids.latencyPillId || 'ndt-latency-pill');
-  if (pill) {
-    let text = 'NDT 延迟 —';
-    if (execMs !== null && latMs !== null) text = `NDT ${execMs.toFixed(0)}ms · 总延迟 ${latMs.toFixed(0)}ms`;
-    else if (execMs !== null) text = `NDT 耗时 ${execMs.toFixed(0)}ms`;
-    else if (ndt.health === 'initializing') text = 'NDT 初始匹配中';
-    pill.textContent = text;
-    let level = 'warn';
-    if (ndt.health === 'lost' || (execMs !== null && execMs >= 95) || (latMs !== null && latMs >= 160) || (ageMs !== null && ageMs > 1500)) {
-      level = 'error';
-    } else if (execMs !== null && execMs < 55 && (latMs === null || latMs < 110)) {
-      level = 'online';
-    }
-    pill.className = `status ${level}`;
+  let ndtLevel = 'warn';
+  if (ndt.health === 'lost' || (execMs !== null && execMs >= 95) || (latMs !== null && latMs >= 160) || (ageMs !== null && ageMs > 1500)) {
+    ndtLevel = 'error';
+  } else if (execMs !== null && execMs < 55 && (latMs === null || latMs < 110)) {
+    ndtLevel = 'online';
   }
 
-  // 2. Top chassis / E-stop pill
-  const basePill = byId(ids.basePillId || 'base-status');
-  if (basePill) {
-    const rawState = base.state || env.base_state || '';
-    const connected = base.connected ?? env.base_connected;
-    let info;
-    if (rawState === 'ESTOP_OPEN') info = baseStateMap.ESTOP_OPEN;
-    else if (rawState === 'ESTOP_LATCHED' || base.stop_latched) info = baseStateMap.ESTOP_LATCHED;
-    else if (connected === false || rawState === 'DISCONNECTED') info = baseStateMap.DISCONNECTED;
-    else if (baseStateMap[rawState]) info = baseStateMap[rawState];
-    else info = { text: connected ? '底盘就绪' : '底盘待命', level: connected ? 'online' : 'warn' };
-    basePill.textContent = info.text;
-    basePill.className = `status ${info.level}`;
-  }
+  // 1. Topbar NDT pill + mobile NDT readout
+  const ndtVal = byId(ids.latencyValId || 'ndt-latency-val');
+  if (ndtVal) ndtVal.textContent = execMs !== null ? `${execMs.toFixed(0)}ms` : '—';
+  const ndtDot = byId('ndt-latency-dot');
+  if (ndtDot) ndtDot.className = `dot ${ndtLevel}`;
+  const mNdt = byId('m-ndt-val');
+  if (mNdt) mNdt.textContent = execMs !== null ? `${execMs.toFixed(0)}ms` : '—';
+  const mDot = byId('m-ndt-dot');
+  if (mDot) mDot.className = `dot m-inline ${ndtLevel}`;
+  updateMiniSpark(history);
 
-  // 3. Dedicated telemetry card + canvas chart
+  // 2. Topbar chassis chip
+  const rawState = base.state || env.base_state || '';
+  const connected = base.connected ?? env.base_connected;
+  let bInfo;
+  if (rawState === 'ESTOP_OPEN') bInfo = baseStateMap.ESTOP_OPEN;
+  else if (rawState === 'ESTOP_LATCHED' || base.stop_latched) bInfo = baseStateMap.ESTOP_LATCHED;
+  else if (connected === false || rawState === 'DISCONNECTED') bInfo = baseStateMap.DISCONNECTED;
+  else if (baseStateMap[rawState]) bInfo = baseStateMap[rawState];
+  else bInfo = { text: '底盘', level: connected ? 'online' : 'warn', detail: connected ? 'READY' : 'WAIT' };
+
+  const baseText = byId(ids.baseTextId || 'base-status-text');
+  if (baseText) baseText.textContent = bInfo.text;
+  const baseDot = byId('base-status-dot');
+  if (baseDot) baseDot.className = `dot ${bInfo.level}`;
+
+  // 3. Dedicated telemetry panel
   const panel = byId(ids.panelId || 'telemetry-panel');
   if (!panel) return;
   buildPanel(panel);
 
-  const history = Array.isArray(ndt.history) ? ndt.history : [];
   const execHist = history.map(r => r?.[0]).filter(v => Number.isFinite(v));
   const peakExec = execHist.length ? Math.max(...execHist) : execMs;
 
   const metaParts = [];
   if (Number.isFinite(ndt.scan_hz)) metaParts.push(`${ndt.scan_hz.toFixed(1)} Hz`);
-  if (Number.isFinite(ndt.iterations)) metaParts.push(`${ndt.iterations} 步迭代`);
+  if (Number.isFinite(ndt.iterations)) metaParts.push(`${ndt.iterations} iter`);
   if (ndt.converged === false) metaParts.push('未收敛');
-  byId('tel-ndt-meta').textContent = metaParts.length ? metaParts.join(' · ') : '等待匹配';
+  byId('tel-ndt-meta').textContent = metaParts.length ? metaParts.join(' · ') : '—';
 
-  byId('tel-exec').textContent = execMs !== null ? `${execMs.toFixed(1)} ms` : '—';
-  byId('tel-latency').textContent = latMs !== null ? `${latMs.toFixed(1)} ms` : '—';
-  byId('tel-peak').textContent = Number.isFinite(peakExec) ? `${peakExec.toFixed(0)} ms` : '—';
-  byId('tel-age').textContent = ageMs !== null ? (ageMs >= 1000 ? `${(ageMs / 1000).toFixed(1)} s` : `${ageMs.toFixed(0)} ms`) : '—';
+  byId('tel-exec').innerHTML = execMs !== null ? `${execMs.toFixed(1)}<span>ms</span>` : '—';
+  byId('tel-latency').innerHTML = latMs !== null ? `${latMs.toFixed(1)}<span>ms</span>` : '—';
+  byId('tel-peak').textContent = Number.isFinite(peakExec) ? `${peakExec.toFixed(0)}ms` : '—';
+  byId('tel-age').textContent = ageMs !== null ? (ageMs >= 1000 ? `${(ageMs / 1000).toFixed(1)}s` : `${ageMs.toFixed(0)}ms`) : '—';
 
   drawLatencyChart(byId('tel-ndt-canvas'), history);
 
-  // Quality & EKF
-  const score = Number.isFinite(ndt.score) ? `TP ${ndt.score.toFixed(2)}` : 'TP —';
-  const corr = Number.isFinite(ndt.correction_m) ? `修正 ${ndt.correction_m.toFixed(2)} m` : '修正 —';
-  byId('tel-quality').textContent = `${score} · ${corr}`;
-  const nvtlText = Number.isFinite(ndt.nvtl) ? `NVTL ${ndt.nvtl.toFixed(2)}` : 'NVTL —';
-  const ekfText = Number.isFinite(ekf.ndt_accepted)
-    ? `EKF 采纳 ${ekf.ndt_accepted} / 拒 ${ekf.ndt_rejected ?? 0}`
-    : `连续拒帧 ${ndt.rejects ?? 0}`;
-  byId('tel-quality-sub').textContent = `${nvtlText} · ${ekfText}`;
+  // TP / NVTL
+  const tp = Number.isFinite(ndt.score) ? ndt.score.toFixed(2) : '—';
+  const nvtl = Number.isFinite(ndt.nvtl) ? ndt.nvtl.toFixed(2) : '—';
+  byId('tel-quality').textContent = `${tp} / ${nvtl}`;
+  byId('tel-quality-sub').textContent = Number.isFinite(ndt.correction_m) ? `Δ ${ndt.correction_m.toFixed(2)} m` : '—';
 
-  // Base & control
-  const bState = base.state || env.base_state || 'UNKNOWN';
-  const bConn = base.connected ?? env.base_connected;
-  const baseLabel = bState === 'ESTOP_OPEN' ? '物理急停已拔 (ESTOP)'
-    : (bState === 'ESTOP_LATCHED' || base.stop_latched) ? '急停锁存'
-    : !bConn || bState === 'DISCONNECTED' ? '未连接'
-    : `正常 (${bState})`;
+  // EKF Accept ratio
+  const acc = Number.isFinite(ekf.ndt_accepted) ? ekf.ndt_accepted : null;
+  const rej = Number.isFinite(ekf.ndt_rejected) ? ekf.ndt_rejected : 0;
+  const ekfEl = byId('tel-ekf');
+  if (acc !== null && acc + rej > 0) {
+    const pct = (acc / (acc + rej)) * 100;
+    ekfEl.textContent = `${pct.toFixed(1)}%`;
+    ekfEl.className = 'kpi-tile-val mono ' + (pct >= 90 ? 'ok' : '');
+    byId('tel-ekf-sub').textContent = `${acc} / ${rej}`;
+  } else {
+    ekfEl.textContent = '—';
+    ekfEl.className = 'kpi-tile-val mono';
+    byId('tel-ekf-sub').textContent = `拒帧 ${ndt.rejects ?? 0}`;
+  }
+
+  // Base
   const baseEl = byId('tel-base');
-  baseEl.textContent = baseLabel;
-  baseEl.className = 'tel-value ' + (baseLabel.startsWith('正常') ? 'ok' : 'err');
-  const joyLabel = joyStateMap[env.joy_state] || (env.kind === 'simulation' ? '仿真环境' : '手柄待读取');
+  baseEl.textContent = bInfo.detail;
+  baseEl.className = 'kpi-tile-val ' + (bInfo.level === 'online' ? 'ok' : bInfo.level === 'error' ? 'err' : '');
   const trim = base.trim;
-  const trimLabel = trim?.queried ? `配平 L${trim.left_pm}/R${trim.right_pm}‰` : '';
-  byId('tel-base-sub').textContent = trimLabel ? `${joyLabel} · ${trimLabel}` : joyLabel;
+  byId('tel-base-sub').textContent = trim?.queried ? `${trim.left_pm} / ${trim.right_pm}‰` : (env.kind === 'simulation' ? 'SIM' : '—');
+
+  // Point Cloud
+  byId('tel-map-stats').textContent = `${fmtCount(ndt.input_points)} → ${fmtCount(ndt.target_points)}`;
+  byId('tel-map-sub').textContent = `${state?.keyframes ?? 0} KF · ${ndt.rejects ?? 0} 拒`;
 
   // Sensors
   const sensorDefs = [
     ['c16', 'C16'],
-    ['n10', '左N10'],
-    ['n10_right', '右N10'],
     ['imu', 'IMU'],
+    ['n10', '左 N10'],
+    ['n10_right', '右 N10'],
     ['gnss', 'GNSS'],
   ];
-  const sensorBox = byId('tel-sensors');
-  const chips = [];
+  const rows = [];
   for (const [key, label] of sensorDefs) {
     const info = sensors[key];
     if (!info) continue;
-    if (key === 'gnss' && info.online === false && info.age_s === null && info.hz === null) continue;
-    if (key === 'n10_right' && info.online === false && info.age_s === null && info.hz === null) continue;
-    let cls = 'muted';
-    if (info.online === true || (info.online === null && Number.isFinite(info.hz) && info.hz > 0)) cls = 'ok';
-    else if (info.online === false && (info.age_s !== null || key !== 'gnss')) cls = 'err';
-    const hz = Number.isFinite(info.hz) ? `${info.hz.toFixed(info.hz >= 20 ? 0 : 1)}Hz` : (info.online ? '在线' : '离线');
-    chips.push(`<span class="tel-chip ${cls}">${label} ${hz}</span>`);
+    if ((key === 'gnss' || key === 'n10_right') && info.online === false && info.age_s === null && info.hz === null) continue;
+    let dotCls = '';
+    if (info.online === true || (info.online === null && Number.isFinite(info.hz) && info.hz > 0)) dotCls = 'ok';
+    else if (info.online === false) dotCls = 'err';
+    const hz = Number.isFinite(info.hz) ? `${info.hz.toFixed(info.hz >= 20 ? 0 : 1)} Hz` : (info.online ? 'ON' : 'OFF');
+    rows.push(`<div class="sensor-pill"><span class="sensor-name"><span class="dot ${dotCls}"></span>${label}</span><span class="sensor-hz mono">${hz}</span></div>`);
   }
-  sensorBox.innerHTML = chips.join('') || '<span class="tel-chip muted">仿真传感器流</span>';
-
-  // Cloud & map scale
-  const inPts = fmtCount(ndt.input_points);
-  const tgtPts = fmtCount(ndt.target_points);
-  byId('tel-map-stats').textContent = `输入 ${inPts} 点 · 目标 ${tgtPts} 点`;
-  const mState = mapStateMap[ndt.map_state] || ndt.map_state || '—';
-  byId('tel-map-sub').textContent = `地图：${mState} · 关键帧 ${fmtCount(state?.keyframes)} · 连续拒帧 ${ndt.rejects ?? 0}`;
+  byId('tel-sensors').innerHTML = rows.join('') || '<div class="sensor-pill"><span class="sensor-name"><span class="dot ok"></span>SIM</span><span class="sensor-hz mono">—</span></div>';
 }

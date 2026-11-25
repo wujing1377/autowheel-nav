@@ -14,11 +14,16 @@ let ppm = 48;
 let drag;
 let previousSegments = '';
 let previousCurves = '';
+let previousMatrix = '';
+let selectedKey = '';
+let activeTab = 'cal';
+
 const joyStatus = {
-  disconnected: '手柄未连接',
-  released: '手柄已连接 · 运控放行',
-  awaiting_start: '手柄已连接 · 手柄接管中 (Start 释放)',
+  disconnected: '无手柄',
+  released: '运控放行',
+  awaiting_start: 'Xbox',
 };
+
 const kindLabels = {
   forward: '直行',
   reverse: '倒车',
@@ -30,6 +35,49 @@ const kindLabels = {
   composite_rev_right: '后右弯',
   composite: '复合转弯',
 };
+
+const matrixRows = [
+  { kind: 'forward', label: '直行' },
+  { kind: 'reverse', label: '倒车' },
+  { kind: 'spin_ccw', label: '左旋' },
+  { kind: 'spin_cw', label: '右旋' },
+  { kind: 'composite_fwd_left', label: '前左弯' },
+  { kind: 'composite_fwd_right', label: '前右弯' },
+  { kind: 'composite_rev_left', label: '后左弯' },
+  { kind: 'composite_rev_right', label: '后右弯' },
+];
+
+function setInspectorTab(tab) {
+  activeTab = tab;
+  document.querySelectorAll('.insp-tab').forEach(btn => {
+    btn.classList.toggle('active', btn.dataset.tab === tab);
+  });
+  byId('pane-cal').hidden = tab !== 'cal';
+  byId('pane-curves').hidden = tab !== 'curves';
+  byId('pane-telemetry').hidden = tab !== 'telemetry';
+  byId('ndt-latency-pill')?.classList.toggle('active', tab === 'telemetry');
+  if (tab === 'telemetry' && state) updateTelemetry(state);
+}
+
+function setMobileView(view) {
+  const wb = byId('workbench');
+  if (wb) wb.dataset.mobileView = view;
+  document.querySelectorAll('.m-seg-btn').forEach(btn => {
+    btn.classList.toggle('active', btn.dataset.mview === view);
+  });
+  if (view === 'telemetry') setInspectorTab('telemetry');
+  else if (view === 'main') setInspectorTab('cal');
+}
+
+document.querySelectorAll('.insp-tab').forEach(btn => {
+  btn.addEventListener('click', () => setInspectorTab(btn.dataset.tab));
+});
+document.querySelectorAll('.m-seg-btn').forEach(btn => {
+  btn.addEventListener('click', () => setMobileView(btn.dataset.mview));
+});
+byId('ndt-latency-pill')?.addEventListener('click', () => {
+  setInspectorTab(activeTab === 'telemetry' ? 'cal' : 'telemetry');
+});
 
 function connect(port) {
   if (ros) return;
@@ -47,6 +95,15 @@ function connect(port) {
   });
 }
 
+function resolveKind(seg) {
+  if (seg.kind !== 'composite') return seg.kind;
+  const l = seg.target_left ?? seg.left_duty;
+  const r = seg.target_right ?? seg.right_duty;
+  if (l > 0 && r > 0) return l < r ? 'composite_fwd_left' : 'composite_fwd_right';
+  if (l < 0 && r < 0) return l > r ? 'composite_rev_left' : 'composite_rev_right';
+  return 'composite';
+}
+
 function update(next) {
   state = next;
   if (!state.session_open) {
@@ -61,12 +118,10 @@ function update(next) {
     const last = route.at(-1);
     if (!last || Math.hypot(pose[0] - last[0], pose[1] - last[1]) >= .035) route.push(pose);
   }
-  byId('tracking').textContent = valid ? '定位正常' : state.ndt_health === 'lost' ? '定位丢失' : '等待定位';
-  byId('tracking').classList.toggle('online', Boolean(valid));
-  byId('pose-x').textContent = pose ? pose[0].toFixed(2) + ' m' : '—';
-  byId('pose-y').textContent = pose ? pose[1].toFixed(2) + ' m' : '—';
-  byId('pose-yaw').textContent = pose ? (pose[2] * 180 / Math.PI).toFixed(1) + '°' : '—';
-  byId('keyframes').textContent = state.keyframes;
+  byId('pose-x').textContent = pose ? pose[0].toFixed(2) : '—';
+  byId('pose-y').textContent = pose ? pose[1].toFixed(2) : '—';
+  byId('pose-yaw').textContent = pose ? `${(pose[2] * 180 / Math.PI) >= 0 ? '+' : ''}${(pose[2] * 180 / Math.PI).toFixed(1)}°` : '—';
+  byId('phase-kf').textContent = String(state.keyframes ?? 0);
   byId('finish').disabled = state.busy || requested;
   updateTelemetry(state);
   if (state.drive_calibration) updateDrive();
@@ -80,17 +135,16 @@ function showSegments(segments) {
   if (sig === previousSegments) return;
   previousSegments = sig;
   const list = segments || [];
-  byId('seg-count').textContent = String(list.length);
-  byId('drive-segments').hidden = list.length === 0;
   if (!list.length) {
     byId('segment-table').replaceChildren();
     return;
   }
   const table = document.createElement('table');
+  table.className = 'data-table';
+  table.createCaption().textContent = `平直段 (${list.length})`;
   const head = table.createTHead().insertRow();
-  for (const label of ['#', '动作', '档位', '时长', 'v (m/s)', 'ω (°/s)', 'L/R (m/s)']) {
+  for (const label of ['动作', '档位', '时长', 'v', 'ω', 'L/R']) {
     const th = document.createElement('th');
-    th.scope = 'col';
     th.textContent = label;
     head.append(th);
   }
@@ -98,13 +152,12 @@ function showSegments(segments) {
   for (const seg of list.slice().reverse()) {
     const tr = body.insertRow();
     const kind = resolveKind(seg);
-    tr.insertCell().textContent = String(seg.index);
     tr.insertCell().textContent = kindLabels[kind] || kind;
     tr.insertCell().textContent = Math.round(seg.gear_duty * 100) + '%';
     tr.insertCell().textContent = seg.duration_s.toFixed(1) + 's';
     tr.insertCell().textContent = seg.speed_mps.toFixed(2);
     tr.insertCell().textContent = (seg.angular_speed_radps * 180 / Math.PI).toFixed(1);
-    tr.insertCell().textContent = `${seg.left_speed_mps.toFixed(2)} / ${seg.right_speed_mps.toFixed(2)}`;
+    tr.insertCell().textContent = `${seg.left_speed_mps.toFixed(2)}/${seg.right_speed_mps.toFixed(2)}`;
   }
   byId('segment-table').replaceChildren(table);
 }
@@ -117,35 +170,27 @@ function showCurves(drive) {
   if (signature === previousCurves) return;
   previousCurves = signature;
   const nodes = [];
-  if (analysis.segment_count) {
-    const summary = document.createElement('p');
-    summary.className = 'muted';
-    summary.textContent =
-      `左右轮速度差 ${analysis.diff_pct >= 0 ? '+' : ''}${analysis.diff_pct.toFixed(2)}%` +
-      ` · 建议写入 ESP32 NVS 配平：左 ${analysis.left_trim_pm}‰ / 右 ${analysis.right_trim_pm}‰（${analysis.trim_method}）`;
-    nodes.push(summary);
-  }
   const sections = [
-    ['平衡后直线曲线 · m/s', linearRows, 'speed_mps'],
-    [analysis.rotation_source === 'measured' ? '实测旋转曲线 · °/s' : '估算旋转曲线 · °/s', angularRows, 'angular_speed_radps'],
+    ['直线曲线 · m/s', linearRows, 'speed_mps'],
+    ['旋转曲线 · °/s', angularRows, 'angular_speed_radps'],
   ];
   for (const [title, rows, measure] of sections) {
     if (!rows.length) continue;
     const table = document.createElement('table');
+    table.className = 'data-table';
     table.createCaption().textContent = title;
     const head = table.createTHead().insertRow();
-    for (const label of ['逻辑油门', '速度']) {
-      const header = document.createElement('th');
-      header.scope = 'col';
-      header.textContent = label;
-      head.append(header);
+    for (const label of ['油门', '速度']) {
+      const th = document.createElement('th');
+      th.textContent = label;
+      head.append(th);
     }
     const body = table.createTBody();
     for (const row of rows) {
       const line = body.insertRow();
       line.insertCell().textContent = (row.duty * 100).toFixed(1) + '%';
       const val = Math.abs(row[measure]);
-      line.insertCell().textContent = val === 0 ? '0.000 (死区)'
+      line.insertCell().textContent = val === 0 ? '0.000'
         : measure === 'speed_mps' ? val.toFixed(3) : (val * 180 / Math.PI).toFixed(1);
     }
     nodes.push(table);
@@ -153,25 +198,30 @@ function showCurves(drive) {
   byId('curve-tables').replaceChildren(...nodes);
 }
 
-const matrixRows = [
-  { kind: 'forward', label: '直行' },
-  { kind: 'reverse', label: '倒车' },
-  { kind: 'spin_ccw', label: '左旋' },
-  { kind: 'spin_cw', label: '右旋' },
-  { kind: 'composite_fwd_left', label: '前左弯' },
-  { kind: 'composite_fwd_right', label: '前右弯' },
-  { kind: 'composite_rev_left', label: '后左弯' },
-  { kind: 'composite_rev_right', label: '后右弯' },
-];
-let previousMatrix = '';
-
-function resolveKind(seg) {
-  if (seg.kind !== 'composite') return seg.kind;
-  const l = seg.target_left ?? seg.left_duty;
-  const r = seg.target_right ?? seg.right_duty;
-  if (l > 0 && r > 0) return l < r ? 'composite_fwd_left' : 'composite_fwd_right';
-  if (l < 0 && r < 0) return l > r ? 'composite_rev_left' : 'composite_rev_right';
-  return 'composite';
+function renderCellDetail(lookup, latestSeg) {
+  const box = byId('cell-detail');
+  let item = null;
+  let label = '';
+  let pct = 0;
+  if (selectedKey && lookup.has(selectedKey)) {
+    const [k, p] = selectedKey.split(':');
+    item = lookup.get(selectedKey).at(-1);
+    label = kindLabels[k] || k;
+    pct = Number(p);
+  } else if (latestSeg) {
+    const k = resolveKind(latestSeg);
+    item = latestSeg;
+    label = kindLabels[k] || k;
+    pct = Math.round(latestSeg.gear_duty * 100);
+  }
+  if (!item) {
+    box.hidden = true;
+    return;
+  }
+  box.hidden = false;
+  byId('cell-detail-title').textContent = `${label} ${pct}%`;
+  byId('cell-detail-val').textContent =
+    `${item.duration_s.toFixed(1)}s · L ${item.left_speed_mps.toFixed(2)} / R ${item.right_speed_mps.toFixed(2)} m/s`;
 }
 
 function showMatrix(gears, activeGear, isRaw, segments) {
@@ -179,7 +229,7 @@ function showMatrix(gears, activeGear, isRaw, segments) {
   const segList = segments || [];
   const activePct = Math.round((activeGear || 0.2) * 100);
   const latestSeg = segList.length ? segList[segList.length - 1] : null;
-  const sig = JSON.stringify([list, activePct, isRaw, segList]);
+  const sig = JSON.stringify([list, activePct, isRaw, segList, selectedKey]);
   if (sig === previousMatrix) return;
   previousMatrix = sig;
 
@@ -191,59 +241,64 @@ function showMatrix(gears, activeGear, isRaw, segments) {
     prev.push(seg);
     lookup.set(key, prev);
   }
+
   const totalCells = matrixRows.length * list.length;
-  byId('matrix-count').textContent = `${lookup.size}/${totalCells} 已测 · 乱序可覆盖`;
+  const doneCount = lookup.size;
+  byId('matrix-count').textContent = `${doneCount} / ${totalCells}`;
+  byId('tab-matrix-count').textContent = `${doneCount}/${totalCells}`;
+  byId('m-matrix-count').textContent = `${doneCount}/${totalCells}`;
+  byId('matrix-prog').style.width = `${(doneCount / totalCells) * 100}%`;
 
   const table = byId('cal-matrix');
   const thead = document.createElement('thead');
   const headRow = thead.insertRow();
-  const corner = document.createElement('th');
-  corner.textContent = '项目 \\ 档';
-  headRow.append(corner);
+  headRow.append(document.createElement('th'));
   for (const g of list) {
     const pct = Math.round(g * 100);
     const th = document.createElement('th');
     th.textContent = `${pct}%`;
-    if (isRaw && pct === activePct) th.classList.add('active-col');
+    if (isRaw && pct === activePct) th.classList.add('col-act');
     headRow.append(th);
   }
 
   const tbody = document.createElement('tbody');
   for (const rowDef of matrixRows) {
     const tr = tbody.insertRow();
-    const rowHead = document.createElement('th');
-    rowHead.scope = 'row';
-    rowHead.textContent = rowDef.label;
-    tr.append(rowHead);
+    const lbl = tr.insertCell();
+    lbl.className = 'row-lbl';
+    lbl.textContent = rowDef.label;
 
     for (const g of list) {
       const pct = Math.round(g * 100);
+      const key = `${rowDef.kind}:${pct}`;
       const cell = tr.insertCell();
-      cell.className = 'cell';
-      if (isRaw && pct === activePct) cell.classList.add('active-col');
-      const items = lookup.get(`${rowDef.kind}:${pct}`) || [];
+      if (isRaw && pct === activePct) cell.classList.add('col-act');
+      const items = lookup.get(key) || [];
       if (!items.length) {
-        cell.textContent = '—';
+        cell.textContent = '·';
         continue;
       }
       cell.classList.add('done');
-      const lastItem = items[items.length - 1];
-      if (latestSeg && items.some(item => item.index === latestSeg.index)) {
-        cell.classList.add('latest');
+      if (selectedKey === key || (!selectedKey && latestSeg && items.some(it => it.index === latestSeg.index))) {
+        cell.classList.add('selected');
       }
+      const lastItem = items[items.length - 1];
       if (rowDef.kind === 'forward' || rowDef.kind === 'reverse') {
         cell.textContent = Math.abs(lastItem.speed_mps).toFixed(2);
       } else if (rowDef.kind === 'spin_ccw' || rowDef.kind === 'spin_cw') {
         cell.textContent = `${Math.round(Math.abs(lastItem.angular_speed_radps) * 180 / Math.PI)}°`;
       } else {
-        cell.textContent = items.length > 1 ? `✓${items.length}` : '✓';
+        cell.classList.add('dot-only');
       }
-      cell.title = items.map(item =>
-        `${rowDef.label} ${pct}% (${item.duration_s.toFixed(1)}s): v=${item.speed_mps.toFixed(2)} m/s, ω=${(item.angular_speed_radps * 180 / Math.PI).toFixed(1)}°/s`
-      ).join('\n');
+      cell.addEventListener('click', () => {
+        selectedKey = key;
+        previousMatrix = '';
+        showMatrix(gears, activeGear, isRaw, segments);
+      });
     }
   }
   table.replaceChildren(thead, tbody);
+  renderCellDetail(lookup, latestSeg);
 }
 
 function updateDrive() {
@@ -256,116 +311,109 @@ function updateDrive() {
   const mapLocked = Boolean(drive.map_locked);
   const allowed = !drive.blocker;
 
-  byId('joy-status').hidden = false;
-  byId('joy-status').textContent = joyStatus[joy] ?? '等待手柄状态';
-  byId('joy-status').classList.toggle('online', joy === 'released' || joy === 'awaiting_start');
-  byId('drive-panel').hidden = false;
-  byId('pose-panel').hidden = true;
-  byId('tracking').textContent = mapLocked ? '定位模式已就绪' : tracking ? '局部建图中' : '等待首帧定位';
-  byId('tracking').classList.toggle('online', mapLocked);
-
   const isRaw = joyCal.mode === 'calibration_raw';
   const gearPct = Math.round((joyCal.gear_duty || 0.2) * 100);
-  byId('drive-title').textContent = !mapLocked
-    ? '第一步 · 局部建图'
-    : drive.applied
-      ? '标定已应用到 ESP32 与底盘'
-      : isRaw ? `第二步 · A 裸占空比标定 (${gearPct}%)` : '第二步 · 准备标定 / 普通驾驶 (B)';
 
-  let hint = current.hint || '先用手柄 B（普通驾驶 · 速度模式）或手推建立临时局部地图，地图够用后点击「确认局部地图」。';
-  if (drive.blocker) hint = drive.blocker;
-  else if (!mapLocked && !tracking) hint = '等待雷达建立首帧局部图…';
-  else if (mapLocked && !(drive.segments || []).length && drive.manual_status !== 'recording') {
-    hint = isRaw
-      ? `十字键调档 (20%–100%)，推杆保持 ≥ 0.6s 松手即记；可乱序执行，同动作同档位最新覆盖旧值。`
-      : '局部图已锁定！按手柄 A 进入裸占空比标定，或保持 B 普通驾驶移动车体。';
-  }
-  byId('drive-instruction').textContent = hint;
+  // Topbar status pills
+  byId('joy-status').textContent = joyStatus[joy] ?? '手柄';
+  byId('joy-dot').className = 'dot ' + (joy === 'released' ? 'ok' : joy === 'awaiting_start' ? 'cyan' : '');
 
-  byId('map-stage-bar').hidden = false;
-  byId('lock-map').hidden = mapLocked;
+  const stagePill = byId('stage-pill');
+  stagePill.textContent = !mapLocked ? '局部建图' : drive.applied ? '已应用' : '实车标定';
+  stagePill.className = 'tag-pill ' + (drive.applied ? 'green' : '');
+
+  // Stepper
+  byId('step-map').textContent = mapLocked ? '✓ 局部建图' : '局部建图';
+  byId('step-map').className = mapLocked ? 'step-done' : 'step-curr';
+  byId('step-cal').className = mapLocked ? 'step-curr' : 'step-dim';
   byId('unlock-map').hidden = !mapLocked;
-  byId('lock-map').disabled = locked || !tracking;
   byId('unlock-map').disabled = locked || isRaw;
 
-  byId('manual-cal-box').hidden = !mapLocked;
-  byId('cal-hero').classList.toggle('raw', isRaw);
-  byId('joy-mode-badge').textContent = isRaw ? 'A · 裸占空比' : 'B · 普通驾驶';
-  byId('gear-badge').textContent = isRaw ? `${gearPct}%` : '速度';
+  // Phase 1 vs Phase 2 map HUD
+  byId('phase-lock-pill').hidden = mapLocked;
+  byId('lock-map').disabled = locked || !tracking;
+  byId('lock-map-mobile').hidden = mapLocked;
+  byId('lock-map-mobile').disabled = locked || !tracking;
+  byId('apply-drive').hidden = !mapLocked;
 
-  const banner = byId('manual-live');
-  banner.classList.remove('recording', 'ramping', 'danger');
-  let liveText = '等待推杆…';
-  let hudState = isRaw ? '等待推杆' : '按 A 进入标定';
-  let hudClass = isRaw ? 'raw' : '';
-  if (drive.blocker) {
-    liveText = drive.blocker;
-    hudState = drive.blocker;
-    hudClass = 'danger';
-    banner.classList.add('danger');
+  // Gear strip
+  document.querySelectorAll('#gear-strip .gear-cell').forEach(el => {
+    el.classList.toggle('active', isRaw && Number(el.dataset.gear) === gearPct);
+  });
+
+  // Live HUD state (zero meta-descriptions!)
+  let stateText = isRaw ? '待命' : '普通驾驶';
+  let stateCls = isRaw ? 'raw' : '';
+  if (!mapLocked) {
+    stateText = tracking ? '局部建图中' : '等待定位';
+    stateCls = '';
+  } else if (drive.blocker) {
+    stateText = drive.blocker;
+    stateCls = 'danger';
   } else if (joyCal.braking) {
-    liveText = 'LB 刹车保持中（本段不记录）';
-    hudState = 'LB 刹车';
-    hudClass = 'danger';
-    banner.classList.add('danger');
+    stateText = 'LB 刹车';
+    stateCls = 'danger';
   } else if (joyCal.wait_neutral) {
-    liveText = '请先将摇杆回中再推杆';
-    hudState = '摇杆回中后可用';
-    hudClass = 'warn';
-    banner.classList.add('ramping');
+    stateText = '摇杆回中';
+    stateCls = 'warn';
   } else if (drive.manual_status === 'recording') {
-    const sec = (drive.active_duration_s || 0).toFixed(1);
-    liveText = `正在记录平直段：${sec} s（松手即保存）`;
-    hudState = `记录中 ${sec}s`;
-    hudClass = 'recording';
-    banner.classList.add('recording');
+    stateText = `记录中 ${(drive.active_duration_s || 0).toFixed(1)}s`;
+    stateCls = 'recording';
   } else if (drive.manual_status === 'ramping') {
-    liveText = `正在爬坡到 ${gearPct}%…`;
-    hudState = '爬坡中…';
-    hudClass = 'warn';
-    banner.classList.add('ramping');
-  } else if (isRaw) {
-    liveText = `就绪 · 十字键换挡（当前 ${gearPct}%），推杆保持 ≥ 0.6s`;
-    hudState = '推杆开跑';
-  } else {
-    liveText = '当前 B 普通驾驶（巡航 0.5 · 疾跑 1.0 m/s），按 A 开始标定';
+    stateText = '爬坡中';
+    stateCls = 'warn';
   }
-  banner.textContent = liveText;
 
   const liveSpeed = Math.abs(current.speed_mps || 0);
-  const liveYaw = Math.abs((current.yaw_rate_radps || 0) * 180 / Math.PI);
-  byId('live-speed').textContent = `${liveSpeed.toFixed(2)} m/s`;
-  byId('live-yaw').textContent = `${liveYaw.toFixed(1)} °/s`;
+  const liveYaw = (current.yaw_rate_radps || 0) * 180 / Math.PI;
+  const yawText = `${liveYaw >= 0 ? '+' : ''}${liveYaw.toFixed(1)}`;
+  const modeLabel = !mapLocked ? '局部建图' : isRaw ? 'A · 裸占空比' : 'B · 普通驾驶';
+  const gearLabel = !mapLocked ? `${state.keyframes ?? 0} KF` : isRaw ? `${gearPct}%` : '速度';
 
+  // Desktop Floating Instrument HUD
   const hud = byId('cal-hud');
   hud.hidden = !mapLocked;
-  hud.className = `cal-hud ${hudClass}`.trim();
-  byId('hud-mode').textContent = isRaw ? 'A 裸占空比' : 'B 普通驾驶';
-  byId('hud-gear').textContent = isRaw ? `${gearPct}%` : `${liveSpeed.toFixed(2)} m/s`;
-  byId('hud-state').textContent = `${hudState} · v=${liveSpeed.toFixed(2)} m/s · ω=${liveYaw.toFixed(1)} °/s`;
+  hud.className = `cal-instrument glass ${stateCls}`.trim();
+  byId('hud-mode').textContent = modeLabel;
+  byId('hud-state').textContent = stateText;
+  byId('hud-gear').textContent = gearLabel;
+  byId('live-speed').innerHTML = `${liveSpeed.toFixed(2)}<span>m/s</span>`;
+  byId('live-yaw').innerHTML = `${yawText}<span>°/s</span>`;
+
+  // Mobile Field Hero
+  const mHero = byId('m-hero');
+  mHero.className = `m-hero ${stateCls}`.trim();
+  byId('m-mode').textContent = modeLabel;
+  byId('m-rec').textContent = stateText;
+  byId('m-gear').textContent = gearLabel;
+  byId('m-speed').innerHTML = `${liveSpeed.toFixed(2)}<span>m/s</span>`;
+  byId('m-yaw').innerHTML = `${yawText}<span>°/s</span>`;
 
   showMatrix(joyCal.gears, joyCal.gear_duty, isRaw, drive.segments);
 
+  // Trim card
   const trim = drive.trim || {};
   const analysis = drive.analysis || {};
-  const trimNow = trim.queried ? `ESP32 NVS：左 ${trim.left_pm}‰ / 右 ${trim.right_pm}‰` : 'ESP32 NVS：读取中…';
-  const trimRec = analysis.segment_count
-    ? `  →  实测偏差 ${analysis.diff_pct >= 0 ? '+' : ''}${analysis.diff_pct.toFixed(2)}%（建议 左 ${analysis.left_trim_pm}‰ / 右 ${analysis.right_trim_pm}‰）`
-    : '';
-  byId('trim-summary').textContent = trimNow + trimRec;
+  const deltaEl = byId('trim-delta');
+  if (analysis.segment_count) {
+    deltaEl.hidden = false;
+    deltaEl.textContent = `${analysis.diff_pct >= 0 ? '+' : ''}${analysis.diff_pct.toFixed(2)}%`;
+    deltaEl.className = 'trim-delta mono ' + (Math.abs(analysis.diff_pct) < 1.0 ? 'ok' : '');
+    byId('trim-rec').textContent = `L ${analysis.left_trim_pm}‰ / R ${analysis.right_trim_pm}‰`;
+  } else {
+    deltaEl.hidden = true;
+    byId('trim-rec').textContent = trim.queried ? `L ${trim.left_pm}‰ / R ${trim.right_pm}‰` : '—';
+  }
+  byId('trim-now').textContent = trim.queried ? `当前 ${trim.left_pm}/${trim.right_pm}` : '读取中';
 
+  // Footer Actions
   const segCount = (drive.segments || []).length;
-  byId('undo-drive').hidden = !mapLocked || segCount === 0;
-  byId('clear-drive').hidden = !mapLocked || segCount === 0;
-  byId('apply-drive').hidden = !mapLocked || !drive.straight_ready || drive.applied;
-  byId('undo-drive').disabled = locked || drive.manual_status === 'recording';
-  byId('clear-drive').disabled = locked || drive.manual_status === 'recording';
-  byId('apply-drive').disabled = locked || !allowed || !drive.straight_ready;
-  byId('drive-actions').hidden = !mapLocked;
+  byId('undo-drive').disabled = !mapLocked || segCount === 0 || locked || drive.manual_status === 'recording';
+  byId('clear-drive').disabled = !mapLocked || segCount === 0 || locked || drive.manual_status === 'recording';
+  byId('apply-drive').disabled = !mapLocked || locked || !allowed || !drive.straight_ready || drive.applied;
+  byId('apply-drive').textContent = drive.applied ? '已应用' : '应用标定';
 
   showSegments(drive.segments);
-  const hasRows = (drive.linear_curve?.some(r => r.duty > 0) || drive.angular_curve?.some(r => r.duty > 0));
-  byId('drive-results').hidden = !hasRows;
   showCurves(drive);
 }
 
@@ -373,22 +421,23 @@ function drawWheelchair(x, y, px, py, yaw) {
   ctx.save();
   ctx.translate(x(px), y(py));
   ctx.rotate(-yaw);
-  ctx.fillStyle = '#13283c88';
-  ctx.strokeStyle = '#9fe6d3';
-  ctx.lineWidth = 1.6;
+  ctx.fillStyle = '#0F172A';
+  ctx.strokeStyle = '#38BDF8';
+  ctx.lineWidth = 1.8;
   ctx.fillRect(-0.28 * ppm, -0.30 * ppm, 1.06 * ppm, 0.60 * ppm);
   ctx.strokeRect(-0.28 * ppm, -0.30 * ppm, 1.06 * ppm, 0.60 * ppm);
-  ctx.fillStyle = '#c5f7e7';
-  const tip = Math.max(12, 0.20 * ppm);
-  const back = Math.max(7, 0.12 * ppm);
-  const halfH = Math.max(6.5, 0.11 * ppm);
+  ctx.strokeStyle = '#38BDF8';
+  ctx.lineWidth = 2;
+  ctx.lineCap = 'round';
+  ctx.lineJoin = 'round';
+  const tip = Math.max(10, 0.18 * ppm);
+  const back = Math.max(5, 0.08 * ppm);
+  const halfH = Math.max(5.5, 0.10 * ppm);
   ctx.beginPath();
-  ctx.moveTo(tip, 0);
+  ctx.moveTo(-back, -halfH);
+  ctx.lineTo(tip, 0);
   ctx.lineTo(-back, halfH);
-  ctx.lineTo(-back * 0.45, 0);
-  ctx.lineTo(-back, -halfH);
-  ctx.closePath();
-  ctx.fill();
+  ctx.stroke();
   ctx.restore();
 }
 
@@ -404,7 +453,8 @@ function draw(now) {
     ctx.clearRect(0, 0, width, height);
     const x = m => width / 2 + (m - center[0]) * ppm;
     const y = m => height / 2 - (m - center[1]) * ppm;
-    ctx.strokeStyle = '#253638';
+
+    ctx.strokeStyle = 'rgba(255, 255, 255, 0.032)';
     ctx.lineWidth = 1;
     ctx.beginPath();
     const step = ppm < 20 ? 2 : 1;
@@ -415,30 +465,33 @@ function draw(now) {
       ctx.moveTo(0, y(m)); ctx.lineTo(width, y(m));
     }
     ctx.stroke();
+
     function points(key, color, size) {
       const stream = layers[key];
       if (!stream || now - stream[0] > 1800) return;
       ctx.fillStyle = color;
-      const points = stream[1];
-      for (let i = 0; i < points.length; i += 2) ctx.fillRect(x(points[i]) - size / 2, y(points[i + 1]) - size / 2, size, size);
+      const pts = stream[1];
+      for (let i = 0; i < pts.length; i += 2) ctx.fillRect(x(pts[i]) - size / 2, y(pts[i + 1]) - size / 2, size, size);
     }
-    if (byId('show-cloud').checked) points('cloud', '#7ebee899', 1.6);
+    if (byId('show-cloud').checked) points('cloud', 'rgba(56, 189, 248, 0.55)', 1.7);
     if (byId('show-scans').checked) {
-      points('scan_left', '#f6b370', 2.2);
-      points('scan_right', '#b99aea', 2.2);
+      points('scan_left', '#F59E0B', 2.2);
+      points('scan_right', '#A78BFA', 2.2);
     }
-    if (byId('show-nav-scan').checked) points('scan_nav', '#ff9eb5', 2.6);
+    if (byId('show-nav-scan').checked) points('scan_nav', '#F472B6', 2.4);
     if (byId('show-path').checked && route.length) {
-      ctx.strokeStyle = '#9fe6d3';
-      ctx.lineWidth = 2;
+      ctx.strokeStyle = '#34D399';
+      ctx.lineWidth = 2.2;
+      ctx.lineCap = 'round';
+      ctx.lineJoin = 'round';
       ctx.beginPath();
       ctx.moveTo(x(route[0][0]), y(route[0][1]));
       for (const [px, py] of route.slice(1)) ctx.lineTo(x(px), y(py));
       ctx.stroke();
     }
     if (pose) drawWheelchair(x, y, pose[0], pose[1], pose[2]);
-    byId('scale').style.width = (step * ppm) + 'px';
-    byId('scale').textContent = step + ' m';
+    byId('scale-bar').style.width = Math.min(84, Math.max(24, step * ppm)) + 'px';
+    byId('scale-text').textContent = step + ' m';
   }
   requestAnimationFrame(draw);
 }
@@ -468,8 +521,10 @@ async function submit(action, options = {}) {
     requested = false;
   }
 }
+
 byId('finish').onclick = () => submit('stop');
 byId('lock-map').onclick = () => submit('drive_lock_map');
+byId('lock-map-mobile').onclick = () => submit('drive_lock_map');
 byId('unlock-map').onclick = () => submit('drive_unlock_map');
 byId('undo-drive').onclick = () => submit('drive_undo');
 byId('clear-drive').onclick = () => submit('drive_clear');

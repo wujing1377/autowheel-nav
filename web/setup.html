@@ -3,57 +3,143 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>启动台 · 轮椅工作台</title>
+  <title>轮椅工作台</title>
   <link rel="stylesheet" href="/workbench.css">
   <script type="module" src="/setup.js"></script>
 </head>
-<body>
-  <header class="topbar"><span class="brand">轮椅工作台</span></header>
-  <main class="launcher">
-    <h1>启动台</h1>
-    <section class="panel" id="real">
-      <div class="panel-heading"><h2>传感器端口</h2><button id="refresh-ports" class="secondary" type="button">刷新端口</button></div>
-      <form id="real-form">
-        <div class="ports">
-          <div class="port"><span>C16 三维雷达</span><span class="muted">以太网 · 192.168.1.200</span></div>
-          <label class="port" for="imu">H30 IMU<select id="imu" required></select></label>
-          <label class="port" for="n10">左 N10<select id="n10"></select></label>
-          <label class="port" id="right-port" for="n10_right">右 N10<select id="n10_right"></select></label>
-          <label class="port toggle" for="gnss-enabled"><span>接入 GNSS</span><input id="gnss-enabled" type="checkbox"></label>
-          <label class="port" id="gnss-port" for="gnss" hidden>G60 GNSS<select id="gnss"></select></label>
-        </div>
-        <button type="submit" id="connect" class="primary">连接实车传感器</button>
-      </form>
-    </section>
-    <section class="panel next" id="next" hidden>
-      <div class="next-group">
-        <h2>标定</h2>
-        <div class="calibration-options">
-          <button class="secondary" type="button" id="enter">IMU 标定</button>
-          <button class="secondary" type="button" id="enter-drive">油门标定</button>
-        </div>
+<body class="launcher-page">
+  <header class="topbar">
+    <div class="tb-left">
+      <div class="brand-mark" aria-hidden="true">
+        <svg viewBox="0 0 16 16" fill="none" stroke="#38BDF8" stroke-width="1.5">
+          <circle cx="8" cy="8" r="5.5" opacity="0.45"/>
+          <path d="M8 2.5V8L12 10.5" stroke-linecap="round"/>
+          <circle cx="8" cy="8" r="1.5" fill="#38BDF8"/>
+        </svg>
       </div>
-      <div class="next-group">
-        <h2>点云建图（Nav2 辅助 / 手柄）</h2>
-        <div class="launch-row">
-          <select id="calib-select" aria-label="选择标定文件"></select>
-          <input id="mapping-speed" type="number" min="0.05" max="1.6" step="0.05" value="0.45" aria-label="巡航速度">
-          <button class="primary" type="button" id="enter-mapping">开始建图</button>
-        </div>
-      </div>
-      <div class="next-group">
-        <h2>自主导航（Nav2 全局规划 + 避障/停障）</h2>
-        <div class="launch-row">
-          <select id="map-select" aria-label="选择已保存地图"></select>
-          <input id="nav-speed" type="number" min="0.05" max="1.6" step="0.05" value="0.45" aria-label="导航速度">
-          <button class="primary" type="button" id="enter-navigation">开始导航</button>
-        </div>
-      </div>
-    </section>
-    <div class="environment-actions">
-      <button class="secondary" id="disconnect" type="button" hidden>断开传感器</button>
+      <div class="breadcrumb"><span class="curr">轮椅工作台</span></div>
     </div>
-    <p class="message" id="message" role="status"></p>
+    <div class="health-strip">
+      <div class="health-chip"><span id="env-dot" class="dot"></span><span id="env-text">未连接</span></div>
+      <div class="health-div"></div>
+      <div class="health-chip"><span id="esp-dot" class="dot"></span><span>ESP32</span></div>
+    </div>
+    <div class="tb-right">
+      <button id="mobile-url-btn" class="btn-ghost" type="button">手机端</button>
+      <div id="mobile-url-popover" class="mobile-popover" hidden>
+        <span id="mobile-url-ssid" class="mobile-popover-ssid">局域网</span>
+        <span id="mobile-url-value" class="mobile-popover-url mono">—</span>
+      </div>
+      <button id="disconnect" class="btn-ghost" type="button" hidden>断开</button>
+    </div>
+  </header>
+
+  <p class="toast-msg" id="message" role="status"></p>
+
+  <main class="launcher-wrap">
+    <div class="launcher-grid">
+      <section class="l-card" id="real">
+        <div class="l-head">
+          <span class="l-title">传感器</span>
+          <button id="refresh-ports" class="btn-ghost" type="button" style="height:26px;padding:0 9px">刷新</button>
+        </div>
+        <form id="real-form" class="port-list">
+          <div class="port-item">
+            <span class="port-name"><span class="dot ok"></span>C16</span>
+            <span class="port-val mono">192.168.1.200</span>
+          </div>
+          <label class="port-item" for="imu">
+            <span class="port-name">H30 IMU</span>
+            <select id="imu" required></select>
+          </label>
+          <label class="port-item" for="n10">
+            <span class="port-name">左 N10</span>
+            <select id="n10"></select>
+          </label>
+          <label class="port-item" id="right-port" for="n10_right">
+            <span class="port-name">右 N10</span>
+            <select id="n10_right"></select>
+          </label>
+          <label class="port-item" for="gnss-enabled">
+            <span class="port-name">GNSS</span>
+            <input id="gnss-enabled" type="checkbox">
+          </label>
+          <label class="port-item" id="gnss-port" for="gnss" hidden>
+            <span class="port-name">G60</span>
+            <select id="gnss"></select>
+          </label>
+          <button type="submit" id="connect" class="btn-primary btn-lg" style="margin-top:6px;width:100%">连接传感器</button>
+        </form>
+        <div style="display:flex;justify-content:space-between;font-size:11.5px;color:var(--text-muted);padding-top:10px;border-top:1px solid var(--line-subtle)">
+          <span>NVS 配平</span>
+          <span id="trim-preview" class="mono" style="color:var(--text-secondary)">—</span>
+        </div>
+      </section>
+
+      <section class="mission-grid locked" id="next">
+        <div class="mission-card featured">
+          <div>
+            <div class="mc-top">
+              <div class="mc-icon" aria-hidden="true">
+                <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M12 2v4m0 12v4M4.93 4.93l2.83 2.83m8.48 8.48l2.83 2.83M2 12h4m12 0h4"/></svg>
+              </div>
+              <span id="drive-cal-badge" class="tag-pill">油门</span>
+            </div>
+            <div class="mc-title">油门标定</div>
+            <div class="mc-meta mono">5 档位 · 8 动作 · NVS</div>
+          </div>
+          <div class="mc-foot">
+            <button class="btn-primary" type="button" id="enter-drive" style="width:100%;height:34px">进入</button>
+          </div>
+        </div>
+
+        <div class="mission-card">
+          <div>
+            <div class="mc-top">
+              <div class="mc-icon" aria-hidden="true">
+                <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><circle cx="12" cy="12" r="9"/><path d="M12 3v18M3 12h18"/></svg>
+              </div>
+              <span class="tag-pill green">H30</span>
+            </div>
+            <div class="mc-title">IMU 标定</div>
+            <div class="mc-meta mono">静止零偏 · 磁场</div>
+          </div>
+          <div class="mc-foot">
+            <button class="btn-secondary" type="button" id="enter" style="width:100%;height:34px">进入</button>
+          </div>
+        </div>
+
+        <div class="mission-card">
+          <div>
+            <div class="mc-icon" aria-hidden="true">
+              <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><polygon points="1 6 1 22 8 18 16 22 23 18 23 2 16 6 8 2 1 6"/></svg>
+            </div>
+            <div class="mc-title">点云建图</div>
+            <div class="mc-meta mono">NDT-SLAM</div>
+          </div>
+          <div class="mc-foot">
+            <select id="calib-select" aria-label="标定文件"></select>
+            <input id="mapping-speed" class="mono" type="number" min="0.05" max="1.6" step="0.05" value="0.45" aria-label="速度">
+            <button class="btn-secondary" type="button" id="enter-mapping" style="height:32px">开始</button>
+          </div>
+        </div>
+
+        <div class="mission-card">
+          <div>
+            <div class="mc-icon" aria-hidden="true">
+              <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><polygon points="3 11 22 2 13 21 11 13 3 11"/></svg>
+            </div>
+            <div class="mc-title">自主导航</div>
+            <div class="mc-meta mono">Nav2</div>
+          </div>
+          <div class="mc-foot">
+            <select id="map-select" aria-label="地图"></select>
+            <input id="nav-speed" class="mono" type="number" min="0.05" max="1.6" step="0.05" value="0.45" aria-label="速度">
+            <button class="btn-secondary" type="button" id="enter-navigation" style="height:32px">出发</button>
+          </div>
+        </div>
+      </section>
+    </div>
   </main>
 </body>
 </html>

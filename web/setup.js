@@ -27,7 +27,7 @@ async function loadPorts() {
       for (const port of inventory.ports) select.add(new Option(label(port), port));
       select.value = inventory.ports.includes(preferred) ? preferred : '';
     }
-    showMessage(inventory.ports.length ? '' : '未检测到串口。连接传感器后刷新端口。');
+    showMessage(inventory.ports.length ? '' : '未检测到串口');
   } catch (error) {
     showMessage(error.message, true);
   } finally {
@@ -63,21 +63,36 @@ function update(state) {
   const locked = connected || state.busy || requested;
   const calibrations = (state.artifacts?.calibrations || []).filter(c => c.environment === world.kind);
   const maps = (state.artifacts?.maps || []).filter(m => m.environment === world.kind);
-  syncSelect(byId('calib-select'), calibrations, '需先完成油门标定', c => c.path,
-    c => c.path === 'calibration/real_drive.json' ? '当前已应用标定 (real_drive)' : c.path.split('/').slice(-2).join('/'));
-  syncSelect(byId('map-select'), maps, '暂无已保存地图', m => m.path, m => m.label);
 
-  byId('next').hidden = !connected;
-  byId('enter').disabled = !world.imu_calibration_ready || state.busy || requested;
-  byId('enter-drive').disabled = !world.ready || state.busy || requested;
-  byId('calib-select').disabled = !calibrations.length || state.busy || requested;
-  byId('mapping-speed').disabled = !calibrations.length || state.busy || requested;
-  byId('enter-mapping').disabled = !world.ready || !calibrations.length || state.busy || requested;
-  byId('map-select').disabled = !maps.length || state.busy || requested;
-  byId('nav-speed').disabled = !maps.length || state.busy || requested;
-  byId('enter-navigation').disabled = !world.ready || !maps.length || state.busy || requested;
+  byId('env-dot').className = 'dot ' + (connected ? 'ok' : state.action === 'start_environment' ? 'warn' : '');
+  byId('env-text').textContent = connected ? '传感器就绪' : state.action === 'start_environment' ? '连接中…' : '未连接';
+  byId('esp-dot').className = 'dot ' + (world.base_connected ? 'ok' : '');
+
+  const trim = state.telemetry?.base?.trim;
+  byId('trim-preview').textContent = trim?.queried ? `L${trim.left_pm} / R${trim.right_pm}‰` : '—';
+
+  const calBadge = byId('drive-cal-badge');
+  if (calBadge) {
+    calBadge.textContent = calibrations.length ? '已标定' : '未标定';
+    calBadge.className = 'tag-pill ' + (calibrations.length ? 'green' : '');
+  }
+
+  syncSelect(byId('calib-select'), calibrations, '需先标定', c => c.path,
+    c => c.path === 'calibration/real_drive.json' ? '默认标定' : c.path.split('/').slice(-2).join('/'));
+  syncSelect(byId('map-select'), maps, '暂无地图', m => m.path, m => m.label);
+
+  byId('next').classList.toggle('locked', !connected);
+  byId('enter').disabled = !connected || !world.imu_calibration_ready || state.busy || requested;
+  byId('enter-drive').disabled = !connected || !world.ready || state.busy || requested;
+  byId('calib-select').disabled = !connected || !calibrations.length || state.busy || requested;
+  byId('mapping-speed').disabled = !connected || !calibrations.length || state.busy || requested;
+  byId('enter-mapping').disabled = !connected || !world.ready || !calibrations.length || state.busy || requested;
+  byId('map-select').disabled = !connected || !maps.length || state.busy || requested;
+  byId('nav-speed').disabled = !connected || !maps.length || state.busy || requested;
+  byId('enter-navigation').disabled = !connected || !world.ready || !maps.length || state.busy || requested;
   byId('disconnect').hidden = !connected;
   byId('disconnect').disabled = state.busy || requested;
+
   for (const id of [...keys, 'gnss-enabled', 'connect', 'refresh-ports']) {
     byId(id).disabled = locked;
   }
@@ -86,8 +101,8 @@ function update(state) {
     loadPorts();
   }
   const connect = byId('connect');
-  connect.textContent = connected ? '传感器已连接'
-    : state.action === 'start_environment' ? '正在连接…' : '连接实车传感器';
+  connect.textContent = connected ? '已连接'
+    : state.action === 'start_environment' ? '连接中…' : '连接传感器';
   if (state.error) showMessage(state.error, true);
   else if (connected) showMessage('');
 }

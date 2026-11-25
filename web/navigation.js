@@ -24,23 +24,55 @@ let mapLayer = { etag: '', info: null, img: null };
 let costmapLayer = { info: null, img: null };
 let navStatusText = '待命';
 let collisionStop = false;
+let activeTab = 'nav';
 
 let goalPub, waypointsPub, initialPosePub, cancelNavPub, joyReleasePub, stopService;
 
 const joyStatus = {
-  disconnected: '手柄未连接 · 自动驾驶可用',
-  released: '手柄已放行 · Nav2 可控制',
-  awaiting_start: '手柄占用中 · 按 START 放行',
+  disconnected: '无手柄',
+  released: 'Nav2',
+  awaiting_start: '手柄占用',
 };
 
 const healthLabels = {
   waiting: '等待定位',
-  initializing: '初始匹配中',
-  healthy: '定位正常',
-  degraded: '定位降级',
-  lost: '定位丢失',
-  relocalizing: '重定位中',
+  initializing: '初始化',
+  healthy: '正常',
+  degraded: '降级',
+  lost: '丢失',
+  relocalizing: '重定位',
 };
+
+function setInspectorTab(tab) {
+  activeTab = tab;
+  document.querySelectorAll('.insp-tab').forEach(btn => {
+    btn.classList.toggle('active', btn.dataset.tab === tab);
+  });
+  byId('pane-nav').hidden = tab !== 'nav';
+  byId('pane-telemetry').hidden = tab !== 'telemetry';
+  byId('ndt-latency-pill')?.classList.toggle('active', tab === 'telemetry');
+  if (tab === 'telemetry' && state) updateTelemetry(state);
+}
+
+function setMobileView(view) {
+  const wb = byId('workbench');
+  if (wb) wb.dataset.mobileView = view;
+  document.querySelectorAll('.m-seg-btn').forEach(btn => {
+    btn.classList.toggle('active', btn.dataset.mview === view);
+  });
+  if (view === 'telemetry') setInspectorTab('telemetry');
+  else if (view === 'main') setInspectorTab('nav');
+}
+
+document.querySelectorAll('.insp-tab').forEach(btn => {
+  btn.addEventListener('click', () => setInspectorTab(btn.dataset.tab));
+});
+document.querySelectorAll('.m-seg-btn').forEach(btn => {
+  btn.addEventListener('click', () => setMobileView(btn.dataset.mview));
+});
+byId('ndt-latency-pill')?.addEventListener('click', () => {
+  setInspectorTab(activeTab === 'telemetry' ? 'nav' : 'telemetry');
+});
 
 function yawOf(q) {
   return Math.atan2(2 * (q.w * q.z + q.x * q.y), 1 - 2 * (q.y * q.y + q.z * q.z));
@@ -53,6 +85,15 @@ function quatOf(yaw) {
 function stampNow() {
   const now = Date.now();
   return { sec: Math.floor(now / 1000), nanosec: (now % 1000) * 1000000 };
+}
+
+function syncSpeedUi(val) {
+  const v = Math.max(0.10, Math.min(1.20, Number(val) || 0.45));
+  byId('nav-speed').value = v.toFixed(2);
+  byId('speed-val').innerHTML = `${v.toFixed(2)}<span>m/s</span>`;
+  document.querySelectorAll('.preset-btn').forEach(btn => {
+    btn.classList.toggle('active', Math.abs(Number(btn.dataset.speed) - v) < 0.01);
+  });
 }
 
 function connect(port) {
@@ -89,17 +130,16 @@ function connect(port) {
   });
   new ROSLIB.Topic({ ros, name: '/web/navigation_status', messageType: 'std_msgs/String' }).subscribe(msg => {
     navStatusText = msg.data || '待命';
-    byId('nav-status').textContent = collisionStop ? `${navStatusText}（近障停障触发）` : navStatusText;
+    byId('nav-status').textContent = navStatusText;
   });
   new ROSLIB.Topic({ ros, name: '/collision_monitor_state', messageType: 'nav2_msgs/CollisionMonitorState' }).subscribe(msg => {
     collisionStop = msg.action_type === 1;
     const badge = byId('collision-status');
-    badge.hidden = false;
-    badge.textContent = collisionStop ? '近障停障中' : '避障守护正常';
-    badge.className = 'status ' + (collisionStop ? 'error' : 'online');
-    byId('nav-status').textContent = collisionStop ? `${navStatusText}（近障停障触发）` : navStatusText;
+    badge.textContent = collisionStop ? '停障触发' : '安全';
+    badge.className = collisionStop ? 'err' : 'ok';
   });
   new ROSLIB.Topic({ ros, name: '/vehicle/stop_latched', messageType: 'std_msgs/Bool' }).subscribe(msg => {
+    byId('estop').hidden = Boolean(msg.data);
     byId('release-estop').hidden = !msg.data;
   });
 }
@@ -170,14 +210,20 @@ function update(next) {
   byId('mode-initial').hidden = mapping;
   if (mapping && tool === 'initial') setTool('view');
   byId('mapping-panel').hidden = !mapping;
-  byId('nav-help-panel').hidden = mapping;
 
+  const mapTag = byId('map-tag');
+  const mapLabel = state.saved_map || state.artifact?.split('/').at(-1) || '';
+  mapTag.hidden = !mapLabel;
+  if (mapLabel) mapTag.textContent = mapLabel;
+
+  // Control Authority Switch
   const joy = state.environment.joy_state;
-  const joyEl = byId('joy-status');
-  joyEl.hidden = false;
-  joyEl.textContent = joyStatus[joy] ?? '等待手柄状态';
-  joyEl.className = 'status ' + (joy === 'released' || joy === 'disconnected' ? 'online' : 'warn');
-  byId('release-joy').hidden = joy !== 'awaiting_start';
+  const joyActive = joy === 'awaiting_start';
+  byId('joy-status').textContent = joyStatus[joy] ?? '手柄';
+  byId('joy-dot').className = 'dot ' + (joyActive ? 'warn' : 'ok');
+  byId('auth-joy').className = 'auth-opt ' + (joyActive ? 'active-joy' : '');
+  byId('auth-nav').className = 'auth-opt ' + (!joyActive ? 'active-nav' : '');
+  byId('auth-nav').disabled = !joyActive;
 
   if (state.pose && state.pose_fresh) {
     pose = state.pose;
@@ -186,28 +232,28 @@ function update(next) {
       centeredOnce = true;
     }
   }
-  byId('pose-x').textContent = pose ? pose[0].toFixed(2) + ' m' : '—';
-  byId('pose-y').textContent = pose ? pose[1].toFixed(2) + ' m' : '—';
-  byId('pose-yaw').textContent = pose ? (pose[2] * 180 / Math.PI).toFixed(1) + '°' : '—';
+  byId('pose-x').textContent = pose ? pose[0].toFixed(2) : '—';
+  byId('pose-y').textContent = pose ? pose[1].toFixed(2) : '—';
+  byId('pose-yaw').textContent = pose ? `${(pose[2] * 180 / Math.PI) >= 0 ? '+' : ''}${(pose[2] * 180 / Math.PI).toFixed(1)}°` : '—';
   byId('keyframes').textContent = state.keyframes ?? '—';
 
   const trackEl = byId('tracking');
-  trackEl.textContent = healthLabels[state.ndt_health] || state.ndt_health;
-  trackEl.className = 'status ' + (state.ndt_health === 'healthy' ? 'online' : state.ndt_health === 'lost' ? 'error' : 'warn');
+  trackEl.textContent = healthLabels[state.ndt_health] || state.ndt_health || '—';
+  trackEl.className = state.ndt_health === 'healthy' ? 'ok' : state.ndt_health === 'lost' ? 'err' : '';
 
-  const navEl = byId('nav-ready');
-  navEl.textContent = state.navigation_ready ? 'Nav2 就绪' : '等待 Nav2 激活';
-  navEl.className = 'status ' + (state.navigation_ready ? 'online' : 'warn');
+  byId('nav-ready').textContent = state.navigation_ready ? 'Nav2' : 'Nav2 启动中';
+  byId('nav-ready-dot').className = 'dot ' + (state.navigation_ready ? 'ok' : 'warn');
   updateTelemetry(state);
 
   if (!speedLoaded && state.settings?.nav_speed_mps) {
-    byId('nav-speed').value = state.settings.nav_speed_mps;
+    syncSpeedUi(state.settings.nav_speed_mps);
     speedLoaded = true;
   }
 
   const locked = state.busy || requested;
   byId('finish').disabled = locked;
-  byId('apply-speed').disabled = locked || !state.navigation_ready;
+  byId('nav-speed').disabled = locked || !state.navigation_ready;
+  document.querySelectorAll('.preset-btn').forEach(b => { b.disabled = locked || !state.navigation_ready; });
   byId('save-map').disabled = locked;
   byId('handoff-nav').hidden = !mapping || !state.saved;
   byId('handoff-nav').disabled = locked || !state.saved || !state.pose_fresh;
@@ -215,7 +261,7 @@ function update(next) {
 
   if (state.error) showMessage(state.error, true);
   else if (state.busy) showMessage('处理中…');
-  else if (state.saved && mapping) showMessage(`地图已保存：${state.saved_map}`);
+  else if (state.saved && mapping) showMessage(`已保存：${state.saved_map}`);
   else showMessage('');
 }
 
@@ -242,6 +288,8 @@ function drawPolyline(pts, x, y, color, width, dash = []) {
   ctx.save();
   ctx.strokeStyle = color;
   ctx.lineWidth = width;
+  ctx.lineCap = 'round';
+  ctx.lineJoin = 'round';
   ctx.setLineDash(dash);
   ctx.beginPath();
   ctx.moveTo(x(pts[0][0]), y(pts[0][1]));
@@ -254,24 +302,24 @@ function drawArrowPose(x, y, px, py, yaw, color, label = '') {
   ctx.save();
   ctx.translate(x(px), y(py));
   ctx.rotate(-yaw);
-  ctx.strokeStyle = color;
   ctx.fillStyle = color;
-  ctx.lineWidth = 2.4;
+  ctx.strokeStyle = color;
+  ctx.lineWidth = 2.2;
   ctx.beginPath();
-  ctx.arc(0, 0, 6, 0, Math.PI * 2);
-  ctx.stroke();
+  ctx.arc(0, 0, 5.5, 0, Math.PI * 2);
+  ctx.fill();
   ctx.beginPath();
   ctx.moveTo(0, 0);
-  ctx.lineTo(26, 0);
-  ctx.lineTo(19, -5);
-  ctx.moveTo(26, 0);
-  ctx.lineTo(19, 5);
+  ctx.lineTo(24, 0);
+  ctx.lineTo(17, -5);
+  ctx.moveTo(24, 0);
+  ctx.lineTo(17, 5);
   ctx.stroke();
   ctx.restore();
   if (label) {
     ctx.save();
     ctx.fillStyle = color;
-    ctx.font = '12px system-ui';
+    ctx.font = '600 11px "Inter", system-ui';
     ctx.fillText(label, x(px) + 10, y(py) - 10);
     ctx.restore();
   }
@@ -281,22 +329,23 @@ function drawWheelchair(x, y, px, py, yaw) {
   ctx.save();
   ctx.translate(x(px), y(py));
   ctx.rotate(-yaw);
-  ctx.fillStyle = '#13283c88';
-  ctx.strokeStyle = '#9fe6d3';
-  ctx.lineWidth = 1.6;
+  ctx.fillStyle = '#0F172A';
+  ctx.strokeStyle = '#34D399';
+  ctx.lineWidth = 1.8;
   ctx.fillRect(-0.28 * ppm, -0.30 * ppm, 1.06 * ppm, 0.60 * ppm);
   ctx.strokeRect(-0.28 * ppm, -0.30 * ppm, 1.06 * ppm, 0.60 * ppm);
-  ctx.fillStyle = '#c5f7e7';
-  const tip = Math.max(12, 0.20 * ppm);
-  const back = Math.max(7, 0.12 * ppm);
-  const halfH = Math.max(6.5, 0.11 * ppm);
+  ctx.strokeStyle = '#34D399';
+  ctx.lineWidth = 2;
+  ctx.lineCap = 'round';
+  ctx.lineJoin = 'round';
+  const tip = Math.max(10, 0.18 * ppm);
+  const back = Math.max(5, 0.08 * ppm);
+  const halfH = Math.max(5.5, 0.10 * ppm);
   ctx.beginPath();
-  ctx.moveTo(tip, 0);
+  ctx.moveTo(-back, -halfH);
+  ctx.lineTo(tip, 0);
   ctx.lineTo(-back, halfH);
-  ctx.lineTo(-back * 0.45, 0);
-  ctx.lineTo(-back, -halfH);
-  ctx.closePath();
-  ctx.fill();
+  ctx.stroke();
   ctx.restore();
 }
 
@@ -316,7 +365,7 @@ function draw(now) {
     if (byId('show-grid').checked) drawGridLayer(mapLayer, x, y, 0.92);
     if (byId('show-costmap').checked) drawGridLayer(costmapLayer, x, y, 0.42);
 
-    ctx.strokeStyle = '#25363866';
+    ctx.strokeStyle = 'rgba(255, 255, 255, 0.032)';
     ctx.lineWidth = 1;
     ctx.beginPath();
     const step = ppm < 16 ? 2 : 1;
@@ -336,26 +385,26 @@ function draw(now) {
       for (let i = 0; i < pts.length; i += 2) ctx.fillRect(x(pts[i]) - size / 2, y(pts[i + 1]) - size / 2, size, size);
     }
     if (byId('show-scans').checked) {
-      points('obstacle3d', '#7ebee888', 2.0);
-      points('scan_left', '#f6b370', 2.3);
-      points('scan_right', '#b99aea', 2.3);
-      points('scan_nav', '#ff9eb5', 2.5);
+      points('obstacle3d', 'rgba(56, 189, 248, 0.55)', 2.0);
+      points('scan_left', '#F59E0B', 2.3);
+      points('scan_right', '#A78BFA', 2.3);
+      points('scan_nav', '#F472B6', 2.5);
     }
-    if (byId('show-path').checked) drawPolyline(trajectory, x, y, '#ff9eb5aa', 1.8);
+    if (byId('show-path').checked) drawPolyline(trajectory, x, y, 'rgba(52, 211, 153, 0.65)', 1.8);
     if (byId('show-plan').checked) {
-      drawPolyline(globalPlan, x, y, '#58f2c2', 2.6);
-      drawPolyline(localPlan, x, y, '#f4b67d', 2.4, [6, 4]);
+      drawPolyline(globalPlan, x, y, '#38BDF8', 2.8, [7, 5]);
+      drawPolyline(localPlan, x, y, '#F59E0B', 2.4);
     }
     for (let i = 0; i < waypoints.length; i++) {
       const [wx, wy, wyaw] = waypoints[i];
-      drawArrowPose(x, y, wx, wy, wyaw, '#7ebee8', `#${i + 1}`);
+      drawArrowPose(x, y, wx, wy, wyaw, '#38BDF8', `#${i + 1}`);
     }
-    if (lastGoal) drawArrowPose(x, y, lastGoal[0], lastGoal[1], lastGoal[2], '#58f2c2', '目标');
-    if (dragPose) drawArrowPose(x, y, dragPose[0], dragPose[1], dragPose[2], tool === 'initial' ? '#f4b67d' : '#58f2c2');
+    if (lastGoal) drawArrowPose(x, y, lastGoal[0], lastGoal[1], lastGoal[2], '#38BDF8');
+    if (dragPose) drawArrowPose(x, y, dragPose[0], dragPose[1], dragPose[2], tool === 'initial' ? '#F59E0B' : '#38BDF8');
     if (pose) drawWheelchair(x, y, pose[0], pose[1], pose[2]);
 
-    byId('scale').style.width = (step * ppm) + 'px';
-    byId('scale').textContent = step + ' m';
+    byId('scale-bar').style.width = Math.min(84, Math.max(24, step * ppm)) + 'px';
+    byId('scale-text').textContent = step + ' m';
   }
   requestAnimationFrame(draw);
 }
@@ -401,7 +450,7 @@ canvas.addEventListener('pointerup', event => {
       header: { frame_id: 'map', stamp: stampNow() },
       pose: { pose: { position: { x: wx, y: wy, z: 0 }, orientation: quatOf(wyaw) }, covariance: cov },
     });
-    navStatusText = '已发送初始位姿，等待 NDT 收敛';
+    navStatusText = '初始位姿已发送';
     byId('nav-status').textContent = navStatusText;
     setTool('view');
   } else if (tool === 'goal' && goalPub) {
@@ -442,7 +491,7 @@ for (const name of ['view', 'initial', 'goal', 'waypoints']) {
 }
 byId('center').onclick = () => { if (pose) center = pose.slice(0, 2); };
 byId('finish').onclick = () => submit('stop');
-byId('release-joy').onclick = () => { if (joyReleasePub) joyReleasePub.publish({}); };
+byId('auth-nav').onclick = () => { if (joyReleasePub) joyReleasePub.publish({}); };
 byId('cancel-nav').onclick = () => { if (cancelNavPub) cancelNavPub.publish({}); };
 byId('estop').onclick = () => {
   if (cancelNavPub) cancelNavPub.publish({});
@@ -451,10 +500,21 @@ byId('estop').onclick = () => {
 byId('release-estop').onclick = () => {
   if (stopService) stopService.callService(new ROSLIB.ServiceRequest({ data: false }), () => {});
 };
-byId('speed-form').onsubmit = event => {
-  event.preventDefault();
-  submit('set_navigation_speed', { settings: { nav_speed_mps: byId('nav-speed').valueAsNumber } });
-};
+
+byId('nav-speed').addEventListener('input', ev => syncSpeedUi(ev.target.value));
+byId('nav-speed').addEventListener('change', ev => {
+  const v = Number(ev.target.value);
+  syncSpeedUi(v);
+  submit('set_navigation_speed', { settings: { nav_speed_mps: v } });
+});
+document.querySelectorAll('.preset-btn').forEach(btn => {
+  btn.addEventListener('click', () => {
+    const v = Number(btn.dataset.speed);
+    syncSpeedUi(v);
+    submit('set_navigation_speed', { settings: { nav_speed_mps: v } });
+  });
+});
+
 byId('send-waypoints').onclick = () => {
   if (!waypointsPub || !waypoints.length) return;
   if (joyReleasePub && state?.environment?.joy_state === 'awaiting_start') joyReleasePub.publish({});
@@ -470,7 +530,7 @@ byId('send-waypoints').onclick = () => {
 byId('undo-waypoint').onclick = () => { waypoints.pop(); updateWaypointUi(); };
 byId('clear-waypoints').onclick = () => { waypoints.length = 0; updateWaypointUi(); };
 byId('save-map').onclick = () => submit('save_map', { name: byId('map-name').value.trim() });
-byId('handoff-nav').onclick = () => submit('handoff_navigation', { settings: { nav_speed_mps: byId('nav-speed').valueAsNumber || 0.45 } });
+byId('handoff-nav').onclick = () => submit('handoff_navigation', { settings: { nav_speed_mps: Number(byId('nav-speed').value) || 0.45 } });
 
 setInterval(fetchGridLayer, 1000);
 setInterval(fetchCostmapLayer, 600);

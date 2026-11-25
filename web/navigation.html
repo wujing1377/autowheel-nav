@@ -8,96 +8,170 @@
   <script src="/roslib.min.js" defer></script>
   <script type="module" src="/navigation.js"></script>
 </head>
-<body class="session-page">
+<body class="session-page nav-page">
   <header class="topbar">
-    <span class="brand">轮椅工作台</span>
-    <div class="drive-actions">
-      <span id="joy-status" class="status" hidden>正在读取手柄状态</span>
-      <button id="release-joy" class="secondary" type="button" hidden>放行给 Nav2</button>
-      <button id="finish" class="secondary" type="button">结束会话</button>
+    <div class="tb-left">
+      <div class="brand-mark" aria-hidden="true">
+        <svg viewBox="0 0 16 16" fill="none" stroke="#38BDF8" stroke-width="1.5">
+          <circle cx="8" cy="8" r="5.5" opacity="0.45"/>
+          <path d="M8 2.5V8L12 10.5" stroke-linecap="round"/>
+          <circle cx="8" cy="8" r="1.5" fill="#38BDF8"/>
+        </svg>
+      </div>
+      <div class="breadcrumb">
+        <span class="root">轮椅工作台</span>
+        <span class="sep">/</span>
+        <span id="session-title" class="curr">自主导航</span>
+      </div>
+      <span id="map-tag" class="tag-pill green mono" hidden>—</span>
     </div>
-  </header>
-  <main class="session">
-    <div class="session-heading">
-      <h1 id="session-title">点云建图</h1>
-      <div class="status-row">
-        <span class="status" id="tracking">等待定位</span>
-        <span class="status" id="ndt-latency-pill">NDT 延迟 —</span>
-        <span class="status" id="base-status">底盘待命</span>
-        <span class="status" id="nav-ready">等待 Nav2</span>
-        <span class="status" id="collision-status" hidden>近障停障</span>
+
+    <div class="health-strip">
+      <button id="ndt-latency-pill" class="health-chip clickable" type="button">
+        <span id="ndt-latency-dot" class="dot"></span>
+        <span>NDT</span>
+        <strong id="ndt-latency-val" class="mono">—</strong>
+        <svg class="mini-spark" viewBox="0 0 34 14" aria-hidden="true">
+          <polyline id="ndt-mini-spark" fill="none" stroke="#34D399" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round" points=""/>
+        </svg>
+      </button>
+      <div class="health-div"></div>
+      <div class="health-chip">
+        <span id="nav-ready-dot" class="dot"></span>
+        <span id="nav-ready">Nav2</span>
+      </div>
+      <div class="health-div"></div>
+      <div class="health-chip">
+        <span id="joy-dot" class="dot"></span>
+        <span id="joy-status">手柄</span>
       </div>
     </div>
-    <div class="workspace">
-      <section class="viewport" aria-label="建图与导航视图">
-        <canvas id="map" aria-label="栅格地图、路径规划与实时扫描"></canvas>
-        <div class="layers">
-          <label><input type="checkbox" id="show-grid" checked><span class="dot"></span>栅格地图</label>
-          <label><input type="checkbox" id="show-costmap" checked><span class="dot cloud"></span>代价地图</label>
-          <label><input type="checkbox" id="show-plan" checked><span class="dot"></span>规划路径</label>
-          <label><input type="checkbox" id="show-scans" checked><span class="dot scans"></span>雷达扫描</label>
-          <label><input type="checkbox" id="show-path" checked><span class="dot navscan"></span>历史轨迹</label>
-        </div>
-        <div class="nav-tools" role="toolbar" aria-label="地图交互模式">
-          <button type="button" class="secondary active" id="mode-view">浏览地图</button>
-          <button type="button" class="secondary" id="mode-initial" hidden>设初始位姿</button>
-          <button type="button" class="secondary" id="mode-goal">单点导航</button>
-          <button type="button" class="secondary" id="mode-waypoints">多点巡航</button>
-        </div>
-        <button type="button" id="center" class="secondary">回到车体</button>
-        <span id="scale" class="scale"></span>
-      </section>
-      <aside>
-        <section class="panel drive-panel">
-          <h2>Nav2 导航控制</h2>
-          <p id="nav-status" class="muted">等待状态…</p>
-          <div id="waypoint-actions" class="drive-actions" hidden>
-            <button type="button" class="primary" id="send-waypoints">出发巡航 (<span id="wp-count">0</span>)</button>
-            <button type="button" class="secondary" id="undo-waypoint">撤销</button>
-            <button type="button" class="secondary" id="clear-waypoints">清空</button>
-          </div>
-          <form id="speed-form" class="drive-settings">
-            <label>目标巡航速度 <span>m/s</span><input id="nav-speed" type="number" min="0.05" max="1.6" step="0.05" value="0.45" required></label>
-            <label>操作执行<button type="submit" class="secondary" id="apply-speed">更新速度</button></label>
-          </form>
-          <div class="drive-actions">
-            <button type="button" class="secondary" id="cancel-nav">取消导航</button>
-            <button type="button" class="danger" id="estop">紧急停车</button>
-            <button type="button" class="primary" id="release-estop" hidden>解除急停</button>
-          </div>
-        </section>
 
-        <section class="panel drive-panel" id="mapping-panel" hidden>
-          <h2>建图保存</h2>
-          <p class="muted">用手柄遥控走通区域（或在左侧点目标让 Nav2 辅助移动），停稳后保存地图。</p>
-          <div class="drive-settings">
-            <label style="grid-column: 1 / -1">地图名称<input id="map-name" type="text" maxlength="80" placeholder="可选，如 corridor-1"></label>
-          </div>
-          <div class="drive-actions">
-            <button type="button" class="primary" id="save-map">保存地图</button>
-            <button type="button" class="primary" id="handoff-nav" hidden>直接切入导航</button>
-          </div>
-        </section>
-
-        <section class="panel drive-panel" id="nav-help-panel" hidden>
-          <h2>导航说明</h2>
-          <p class="muted">首次进入已保存地图时，点「设初始位姿」并在地图上按车头朝向拖拽；待「Nav2 就绪」后用「单点导航」或「多点巡航」出发。遇障自动绕行或局部停障，推手柄摇杆随时人工接管。</p>
-        </section>
-
-        <section class="panel telemetry-panel" id="telemetry-panel" aria-label="系统遥测与延迟"></section>
-
-        <section class="panel pose">
-          <div class="panel-heading"><h2>实时位姿</h2></div>
-          <dl>
-            <div><dt>X</dt><dd id="pose-x">—</dd></div>
-            <div><dt>Y</dt><dd id="pose-y">—</dd></div>
-            <div><dt>航向</dt><dd id="pose-yaw">—</dd></div>
-            <div><dt>关键帧</dt><dd id="keyframes">—</dd></div>
-          </dl>
-        </section>
-        <p class="message" id="message" role="status"></p>
-      </aside>
+    <div class="tb-right">
+      <button id="mobile-url-btn" class="btn-ghost" type="button">手机端</button>
+      <div id="mobile-url-popover" class="mobile-popover" hidden>
+        <span id="mobile-url-ssid" class="mobile-popover-ssid">局域网</span>
+        <span id="mobile-url-value" class="mobile-popover-url mono">—</span>
+      </div>
+      <button id="finish" class="btn-ghost" type="button">结束</button>
     </div>
+  </header>
+
+  <p class="toast-msg" id="message" role="status"></p>
+
+  <!-- Mobile Segmented Switcher -->
+  <nav id="m-seg" class="m-seg" aria-label="视图切换">
+    <button type="button" class="m-seg-btn active" data-mview="map">地图</button>
+    <button type="button" class="m-seg-btn" data-mview="main">控制</button>
+    <button type="button" class="m-seg-btn" data-mview="telemetry">遥测</button>
+  </nav>
+
+  <main class="workbench" id="workbench" data-mobile-view="map">
+    <section class="viewport" aria-label="建图与导航视图">
+      <canvas id="map" aria-label="栅格地图、路径规划与实时扫描"></canvas>
+
+      <div class="vp-top-left">
+        <label class="layer-chip glass"><input type="checkbox" id="show-grid" checked><span class="sw" style="background:#94A3B8"></span>栅格</label>
+        <label class="layer-chip glass"><input type="checkbox" id="show-costmap" checked><span class="sw" style="background:#EF4444"></span>代价</label>
+        <label class="layer-chip glass"><input type="checkbox" id="show-plan" checked><span class="sw" style="background:#38BDF8"></span>路径</label>
+        <label class="layer-chip glass"><input type="checkbox" id="show-scans" checked><span class="sw" style="background:#F59E0B"></span>雷达</label>
+        <label class="layer-chip glass"><input type="checkbox" id="show-path" checked><span class="sw" style="background:#34D399"></span>轨迹</label>
+      </div>
+
+      <div class="vp-bottom-left">
+        <div class="scale-pill glass mono"><span id="scale-bar" class="scale-bar-line"></span><span id="scale-text">1 m</span></div>
+        <div class="pose-pill glass mono">
+          <span>X<b id="pose-x">—</b></span>
+          <span>Y<b id="pose-y">—</b></span>
+          <span>θ<b id="pose-yaw">—</b></span>
+        </div>
+      </div>
+
+      <div class="nav-toolbelt glass" role="toolbar" aria-label="地图工具">
+        <button type="button" class="tool-btn active" id="mode-view">浏览</button>
+        <button type="button" class="tool-btn" id="mode-initial" hidden>初始位姿</button>
+        <button type="button" class="tool-btn" id="mode-goal">单点导航</button>
+        <button type="button" class="tool-btn" id="mode-waypoints">多点巡航</button>
+      </div>
+
+      <div class="vp-bottom-right">
+        <button type="button" id="center" class="vp-fab glass" title="回到车体" aria-label="回到车体">
+          <svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5">
+            <circle cx="8" cy="8" r="4.5"/><path d="M8 1.5V3.5M8 12.5V14.5M1.5 8H3.5M12.5 8H14.5" stroke-linecap="round"/>
+          </svg>
+        </button>
+      </div>
+    </section>
+
+    <aside class="inspector">
+      <nav class="insp-tabs" role="tablist">
+        <button type="button" class="insp-tab active" data-tab="nav">导航</button>
+        <button type="button" class="insp-tab" data-tab="telemetry">遥测</button>
+      </nav>
+
+      <div class="insp-body">
+        <!-- TAB 1: NAV & MAPPING CONTROL -->
+        <section id="pane-nav" class="insp-pane">
+          <div>
+            <div class="sec-head"><span class="sec-title">控制权</span></div>
+            <div class="auth-switch">
+              <button type="button" id="auth-joy" class="auth-opt" disabled><span class="dot warn"></span>手柄控制</button>
+              <button type="button" id="auth-nav" class="auth-opt"><span class="dot ok"></span>Nav2 自动</button>
+            </div>
+          </div>
+
+          <div class="speed-card">
+            <div class="speed-top">
+              <span class="sec-title">巡航速度</span>
+              <span id="speed-val" class="speed-big mono">0.45<span>m/s</span></span>
+            </div>
+            <input id="nav-speed" class="speed-slider" type="range" min="0.10" max="1.20" step="0.05" value="0.45" aria-label="巡航速度">
+            <div class="preset-row mono">
+              <button type="button" class="preset-btn" data-speed="0.30">0.30</button>
+              <button type="button" class="preset-btn active" data-speed="0.45">0.45</button>
+              <button type="button" class="preset-btn" data-speed="0.70">0.70</button>
+              <button type="button" class="preset-btn" data-speed="1.00">1.00</button>
+            </div>
+          </div>
+
+          <div id="waypoint-actions" class="wp-bar" hidden>
+            <button type="button" class="btn-primary" id="send-waypoints" style="flex:1">出发 (<span id="wp-count" class="mono">0</span>)</button>
+            <button type="button" class="btn-ghost" id="undo-waypoint">撤销</button>
+            <button type="button" class="btn-ghost" id="clear-waypoints">清空</button>
+          </div>
+
+          <div id="mapping-panel" class="map-save-card" hidden>
+            <span class="sec-title">保存地图</span>
+            <input id="map-name" type="text" maxlength="80" placeholder="corridor-1">
+            <div class="map-save-actions">
+              <button type="button" class="btn-primary" id="save-map" style="flex:1">保存地图</button>
+              <button type="button" class="btn-secondary" id="handoff-nav" hidden>进入导航</button>
+            </div>
+          </div>
+
+          <div>
+            <div class="sec-head"><span class="sec-title">任务</span></div>
+            <div class="nav-stat-list">
+              <div class="nav-stat-row"><span>状态</span><strong id="nav-status">待命</strong></div>
+              <div class="nav-stat-row"><span>近障</span><strong id="collision-status" class="ok">安全</strong></div>
+              <div class="nav-stat-row"><span>定位</span><strong id="tracking">—</strong></div>
+              <div class="nav-stat-row"><span>关键帧</span><strong id="keyframes" class="mono">—</strong></div>
+            </div>
+          </div>
+        </section>
+
+        <!-- TAB 2: TELEMETRY -->
+        <section id="pane-telemetry" class="insp-pane" hidden>
+          <div id="telemetry-panel" class="insp-pane" style="padding:0;border:0;background:transparent"></div>
+        </section>
+      </div>
+
+      <footer class="insp-footer">
+        <button type="button" class="btn-secondary btn-lg" id="cancel-nav">取消</button>
+        <button type="button" class="btn-danger btn-lg" id="estop" style="flex:1">紧急停车</button>
+        <button type="button" class="btn-primary btn-lg" id="release-estop" style="flex:1" hidden>解除急停</button>
+      </footer>
+    </aside>
   </main>
 </body>
 </html>
