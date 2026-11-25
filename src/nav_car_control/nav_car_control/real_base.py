@@ -104,6 +104,7 @@ class RealBase(Node):
         self.trim_queried = False
         self.trim_left_pm = TRIM_DEFAULT_PM
         self.trim_right_pm = TRIM_DEFAULT_PM
+        self.trim_pub_tick = 0
         self.stop_latched = False
         self.coast = False
         self.manual = False
@@ -410,6 +411,10 @@ class RealBase(Node):
         self.joy_active_pub.publish(Bool(data=self.joy_takeover))
         joy_state = ('awaiting_start' if self.joy_takeover else 'released') if self.joy_connected else 'disconnected'
         self.joy_state_pub.publish(String(data=joy_state))
+        self.trim_pub_tick += 1
+        if self.trim_pub_tick >= 25:
+            self.trim_pub_tick = 0
+            self._publish_trim()
         if not connected:
             self.state_pub.publish(String(data='DISCONNECTED'))
             return
