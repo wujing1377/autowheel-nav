@@ -74,7 +74,8 @@ button { min-height: 42px; padding: 8px 15px; border-radius: 10px; font-size: .9
 .session-heading p { margin-top: 4px; font-size: .86rem; }
 .workspace { display: grid; grid-template-columns: minmax(0, 1fr) minmax(275px, 325px); gap: 16px; }
 .cal-page .workspace { grid-template-columns: minmax(0, 1fr) minmax(350px, 430px); align-items: start; }
-.cal-page .workspace > *, .cal-page aside > *, .drive-panel { min-width: 0; max-width: 100%; }
+.cal-page .session, .cal-page .workspace, .cal-page .workspace > *, .cal-page aside, .cal-page aside > *, .drive-panel, .drive-panel > * { min-width: 0; max-width: 100%; }
+.cal-page .panel { overflow: hidden; }
 #segment-table, #curve-tables { overflow-x: auto; max-width: 100%; }
 .cal-page .viewport { height: clamp(500px, calc(100dvh - 170px), 840px); min-height: 0; position: sticky; top: 16px; }
 .cal-hud { position: absolute; left: 12px; bottom: 56px; display: flex; flex-wrap: wrap; align-items: baseline; gap: 8px 14px; padding: 10px 14px; border-radius: 14px; background: #0f1a1ce6; border: 2px solid #2f574b; backdrop-filter: blur(6px); max-width: calc(100% - 24px); pointer-events: none; }
@@ -175,7 +176,7 @@ aside .panel + .panel { margin-top: 12px; }
   .viewport, .cal-page .viewport { min-height: 46dvh; height: 46dvh; position: relative; top: 0; }
   aside { display: grid; align-items: start; gap: 10px; grid-template-columns: repeat(auto-fit, minmax(200px, 1fr)); }
   .cal-page aside { grid-template-columns: minmax(0, 1fr); }
-  .cal-hud { bottom: 60px; padding: 8px 12px; }
+  .cal-hud { left: 10px; right: 10px; bottom: 60px; max-width: none; padding: 8px 12px; }
   .cal-hero { padding: 11px 12px; }
   .cal-hero-mode { font-size: 1.1rem; }
   .cal-hero-gear { font-size: 1.85rem; }
