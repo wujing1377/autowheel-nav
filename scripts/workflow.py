@@ -744,10 +744,10 @@ class Workflow:
             raise RuntimeError(name + ': ' + (response.message if response else 'no response'))
         return response.message
 
-    def stop_stage(self):
+    def stop_stage(self, stop_sensors=True):
         imu_session = self.module == 'imu_calibration'
         drive_session = self.module == 'drive_calibration'
-        has_session_sensors = any(k in self.world_processes for k in ('sensors', 'h30'))
+        has_session_sensors = stop_sensors and any(k in self.world_processes for k in ('sensors', 'h30'))
         if not self.processes and not has_session_sensors and not (self.module == 'manual' and self.status == 'running'):
             with self.lock:
                 if imu_session:
@@ -769,7 +769,7 @@ class Workflow:
             self.emit('stage_stopping')
         except Exception as error:
             results.append({'component': 'task brake', 'error': str(error)})
-        if self.hardware and (self.hardware_link or {}).get('source') == 'sensors':
+        if stop_sensors and self.hardware and (self.hardware_link or {}).get('source') == 'sensors':
             try:
                 sensors = self.world_processes.get('sensors')
                 if sensors and sensors.process.poll() is None:
@@ -801,7 +801,7 @@ class Workflow:
             self.last_pose = self.map_reference = None
             self.fused_pose = None
             self.hand_push = False
-            if self.hardware and (self.hardware_link or {}).get('source') == 'sensors':
+            if stop_sensors and self.hardware and (self.hardware_link or {}).get('source') == 'sensors':
                 self.active_session_ports = None
                 self.active_c16 = False
                 self.sensor_ages = {}
@@ -989,15 +989,21 @@ class Workflow:
     def wake_c16(self):
         lslidar_control, motor_control = self.c16_srvs
         if self.clients['c16_motor'].wait_for_service(timeout_sec=8.0):
-            try:
-                self.request_service('c16_motor', motor_control.Request(motor_control=1), 5.0)
-            except Exception:
-                pass
+            for _ in range(3):
+                try:
+                    if self.request_service('c16_motor', motor_control.Request(motor_control=1), 5.0).result:
+                        break
+                except Exception:
+                    pass
+                time.sleep(0.5)
         if self.clients['c16_laser'].wait_for_service(timeout_sec=5.0):
-            try:
-                self.request_service('c16_laser', lslidar_control.Request(laser_control=1), 5.0)
-            except Exception:
-                pass
+            for _ in range(3):
+                try:
+                    if self.request_service('c16_laser', lslidar_control.Request(laser_control=1), 5.0).result:
+                        break
+                except Exception:
+                    pass
+                time.sleep(0.5)
 
     def start_sensor_nodes(self, environment, ports=None, c16_enabled=True):
         command = ['bash', str(self.root / 'scripts/run_real_sensors.sh'), 'rviz:=false', 'web:=false',
@@ -1032,10 +1038,7 @@ class Workflow:
             if opts.get('gnss', True) and 'gnss' in configured:
                 ports['gnss'] = configured['gnss']
         elif module == 'calibration':
-            if opts.get('n10', False):
-                for key in ('n10', 'n10_right'):
-                    if key in configured:
-                        ports[key] = configured[key]
+            pass
         with self.lock:
             self.active_session_ports = ports
             self.active_c16 = c16_enabled
@@ -1239,7 +1242,7 @@ class Workflow:
             if reference is None and 'geo_reference' not in json.loads((self.path(map_base).parent / 'session.json').read_text()):
                 if row['environment'] == 'simulation':
                     reference = self.campus_reference(origin)
-        self.stop_stage()
+        self.stop_stage(stop_sensors=False)
         self.odom_received = self.health_received = 0.0
         if module == 'mapping' and not hand_push:
             reference = self.mapping_reference()

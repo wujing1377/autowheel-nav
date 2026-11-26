@@ -84,7 +84,7 @@ function update(state) {
   const ports = world.hardware?.sensor_ports || {};
   const hasN10 = Boolean(ports.n10 || ports.n10_right);
   const hasGnss = Boolean(ports.gnss);
-  for (const id of ['drive-n10', 'map-n10', 'nav-n10']) {
+  for (const id of ['map-n10', 'nav-n10']) {
     const el = byId(id);
     if (!el) continue;
     el.disabled = !connected || !hasN10 || state.busy || requested;
@@ -150,9 +150,7 @@ byId('real-form').onsubmit = event => {
   submit('start_environment', { hardware: { source: 'sensors', sensor_ports } });
 };
 byId('enter').onclick = () => submit('start_imu_calibration');
-byId('enter-drive').onclick = () => submit('start_drive_calibration', {
-  sensors: { n10: Boolean(byId('drive-n10')?.checked) },
-});
+byId('enter-drive').onclick = () => submit('start_drive_calibration');
 byId('enter-mapping').onclick = () => submit('start_mapping', {
   artifact: byId('calib-select').value,
   sensors: {
