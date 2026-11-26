@@ -57,11 +57,12 @@ class Workflow:
         self.links = links or {}
         if not hardware and (os.environ.get('ROS_DOMAIN_ID') not in ('66', '67', '68') or not os.environ.get('GZ_PARTITION', '').startswith('nav-car-workflow')):
             raise ValueError('workflow requires isolated ROS_DOMAIN_ID 66/67/68 and GZ_PARTITION nav-car-workflow*')
+        rmw = os.environ.get('RMW_IMPLEMENTATION')
         transport = os.environ.get('FASTDDS_BUILTIN_TRANSPORTS')
         local_udp = (transport == 'UDPv4' and os.environ.get('ROS_AUTOMATIC_DISCOVERY_RANGE') == 'LOCALHOST'
                      and not os.environ.get('ROS_STATIC_PEERS'))
-        if not hardware and (os.environ.get('RMW_IMPLEMENTATION') != 'rmw_fastrtps_cpp' or (transport != 'SHM' and not local_udp)):
-            raise ValueError('workflow requires local Fast DDS transport; use scripts/run_workflow_dashboard.sh')
+        if not hardware and rmw != 'rmw_cyclonedds_cpp' and (rmw != 'rmw_fastrtps_cpp' or (transport != 'SHM' and not local_udp)):
+            raise ValueError('workflow requires local DDS transport; use scripts/run_workflow_dashboard.sh')
         self.cache = cache
         self.node = cache.node
         self.root = Path(__file__).resolve().parents[1]
