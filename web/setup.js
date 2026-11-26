@@ -50,6 +50,37 @@ function syncSelect(select, items, emptyLabel, getValue, getLabel) {
   select.value = items.some(item => getValue(item) === prev) ? prev : getValue(items[0]);
 }
 
+function renderCalibCurve(cal) {
+  const svg = byId('calib-curve-svg');
+  const tag = byId('calib-curve-name');
+  if (!svg) return;
+  if (!cal) {
+    if (tag) tag.textContent = '无曲线';
+    svg.innerHTML = '<text x="180" y="70" text-anchor="middle" fill="#64748B" font-size="11">暂无标定曲线</text>';
+    return;
+  }
+  if (tag) tag.textContent = cal.path === 'calibration/real_drive.json' ? '默认曲线' : cal.path.split('/').slice(-2).join('/');
+  const lin = (cal.curve || []).filter(p => p.duty >= 0).sort((a, b) => a.duty - b.duty);
+  const ang = (cal.angular_curve || []).filter(p => p.duty >= 0).sort((a, b) => a.duty - b.duty);
+  const W = 360, H = 132, padL = 32, padR = 32, padT = 10, padB = 22;
+  const cw = W - padL - padR, ch = H - padT - padB;
+  const maxV = Math.max(1.0, ...lin.map(p => Math.abs(p.speed_mps || 0)));
+  const maxW = Math.max(2.0, ...ang.map(p => Math.abs(p.angular_speed_radps || 0)));
+  const px = u => padL + u * cw;
+  const pyV = v => padT + ch - (v / maxV) * ch;
+  const pyW = w => padT + ch - (w / maxW) * ch;
+  const pathOf = (pts, getY) => pts.map((p, i) => `${i ? 'L' : 'M'}${px(p.duty).toFixed(1)},${getY(p).toFixed(1)}`).join('');
+  const grid = [0, 0.25, 0.5, 0.75, 1].map(u => `<line x1="${px(u).toFixed(1)}" y1="${padT}" x2="${px(u).toFixed(1)}" y2="${padT + ch}" stroke="rgba(255,255,255,0.06)"/>`).join('')
+    + [0, 0.5, 1].map(f => `<line x1="${padL}" y1="${(padT + ch * (1 - f)).toFixed(1)}" x2="${W - padR}" y2="${(padT + ch * (1 - f)).toFixed(1)}" stroke="rgba(255,255,255,0.06)"/>`).join('');
+  const xLabels = [0, 0.5, 1].map(u => `<text x="${px(u).toFixed(1)}" y="${H - 6}" text-anchor="middle" fill="#64748B" font-size="9">${Math.round(u * 100)}%</text>`).join('');
+  const yLabels = `<text x="${padL - 4}" y="${padT + 8}" text-anchor="end" fill="#38BDF8" font-size="9">${maxV.toFixed(1)}</text>`
+    + `<text x="${padL - 4}" y="${padT + ch}" text-anchor="end" fill="#64748B" font-size="9">0</text>`
+    + `<text x="${W - padR + 4}" y="${padT + 8}" text-anchor="start" fill="#A78BFA" font-size="9">${maxW.toFixed(1)}</text>`;
+  const linPath = lin.length ? `<path d="${pathOf(lin, p => pyV(p.speed_mps))}" fill="none" stroke="#38BDF8" stroke-width="2" stroke-linecap="round"/>` : '';
+  const angPath = ang.length ? `<path d="${pathOf(ang, p => pyW(p.angular_speed_radps))}" fill="none" stroke="#A78BFA" stroke-width="1.8" stroke-dasharray="4 3" stroke-linecap="round"/>` : '';
+  svg.innerHTML = grid + xLabels + yLabels + linPath + angPath;
+}
+
 function update(state) {
   current = state;
   if (state.session_open) {
@@ -70,15 +101,34 @@ function update(state) {
 
   const trim = state.telemetry?.base?.trim;
   byId('trim-preview').textContent = trim?.queried ? `L${trim.left_pm} / R${trim.right_pm}‰` : '—';
-  const imuOv = byId('imu-cal-overview');
-  if (imuOv) imuOv.textContent = state.imu_calibration?.ready ? '已校准' : '待校准';
-  const driveOv = byId('drive-cal-overview');
-  if (driveOv) {
-    const custom = calibrations.filter(c => c.path !== 'calibration/real_drive.json').length;
-    driveOv.textContent = custom ? `已标定 ${custom} 组` : calibrations.length ? '默认曲线' : '未标定';
+  const trimBar = byId('trim-bar');
+  if (trimBar) {
+    if (trim?.queried) {
+      const diff = Math.max(-50, Math.min(50, (trim.right_pm - trim.left_pm) * 0.5));
+      trimBar.style.left = (diff >= 0 ? 50 : 50 + diff) + '%';
+      trimBar.style.width = Math.max(4, Math.abs(diff)) + '%';
+    } else {
+      trimBar.style.left = '50%';
+      trimBar.style.width = '0';
+    }
   }
-  const mapOv = byId('map-cal-overview');
-  if (mapOv) mapOv.textContent = maps.length ? `${maps.length} 张` : '暂无';
+  const fw = state.imu_firmware;
+  const gDot = byId('imu-gyro-dot');
+  const gState = byId('imu-gyro-state');
+  const gVal = byId('imu-gyro-val');
+  if (gDot && gState && gVal) {
+    gDot.className = 'dot ' + (fw ? (fw.gyro_calibrated ? 'ok' : 'warn') : '');
+    gState.textContent = fw ? (fw.gyro_calibrated ? '已写入' : '默认值') : '未读取';
+    gVal.textContent = fw ? fw.gyro_bias_dps.map(v => v.toFixed(3)).join(', ') + ' °/s' : '连接端口后自动从 H30 读取';
+  }
+  const mDot = byId('imu-mag-dot');
+  const mState = byId('imu-mag-state');
+  const mVal = byId('imu-mag-val');
+  if (mDot && mState && mVal) {
+    mDot.className = 'dot ' + (fw ? (fw.mag_calibrated ? 'ok' : 'warn') : '');
+    mState.textContent = fw ? (fw.mag_calibrated ? '已写入' : '未校准') : '未读取';
+    mVal.textContent = fw ? `中心 (${fw.mag_center_uT[0].toFixed(1)}, ${fw.mag_center_uT[1].toFixed(1)}) µT` : '连接端口后自动从 H30 读取';
+  }
 
   const calBadge = byId('drive-cal-badge');
   if (calBadge) {
@@ -89,6 +139,8 @@ function update(state) {
   syncSelect(byId('calib-select'), calibrations, '需先标定', c => c.path,
     c => c.path === 'calibration/real_drive.json' ? '默认标定' : c.path.split('/').slice(-2).join('/'));
   syncSelect(byId('map-select'), maps, '暂无地图', m => m.path, m => m.label);
+  const activeCal = calibrations.find(c => c.path === byId('calib-select').value) || calibrations[0];
+  renderCalibCurve(activeCal);
 
   const ports = world.hardware?.sensor_ports || {};
   const hasN10 = Boolean(ports.n10 || ports.n10_right);
@@ -155,6 +207,7 @@ async function submit(action, options) {
 }
 
 byId('refresh-ports').onclick = loadPorts;
+byId('calib-select').addEventListener('change', () => current && update(current));
 byId('real-form').onsubmit = event => {
   event.preventDefault();
   if (current?.environment?.status === 'running') {

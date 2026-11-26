@@ -201,6 +201,25 @@ class H30Serial:
             raise RuntimeError('H30 返回的标定参数类型不符')
         return reply[2:]
 
+    def read_firmware_status(self):
+        gyro = struct.unpack('<3i', self.read(GYRO_BIAS, 12))
+        mag = struct.unpack('<12i', self.read(PLANAR_MAG, 48))
+        gyro_dps = [round(v * 1e-6 * 180.0 / math.pi, 4) for v in gyro]
+        mag_f = [v * 1e-6 for v in mag]
+        center_ut = [round(mag_f[9] * 0.1, 2), round(mag_f[10] * 0.1, 2)]
+        matrix = [[round(mag_f[r * 3 + c], 4) for c in range(3)] for r in range(3)]
+        gyro_cal = any(abs(v) > 1e-4 for v in gyro_dps)
+        mag_cal = any(abs(v) > 1e-2 for v in center_ut) or any(
+            abs(matrix[r][c] - (1.0 if r == c else 0.0)) > 1e-3
+            for r in range(3) for c in range(3)
+        )
+        return {
+            'gyro_bias_dps': gyro_dps,
+            'mag_center_uT': center_ut,
+            'gyro_calibrated': gyro_cal,
+            'mag_calibrated': mag_cal,
+        }
+
     def save(self, subtype, target, current):
         if target == current:
             return

@@ -107,6 +107,7 @@ class Workflow:
         self.fused_pose = None
         self.hand_push = False
         self.imu_calibration = None
+        self.imu_firmware = None
         self.drive_calibration = None
         self.h30_received = 0.0
         self.geo_alignment = None
@@ -505,7 +506,8 @@ class Workflow:
                 'environment': source,
                 'samples': len(document.get('samples', [])),
                 'separate_wheels': 'wheel_curves' in document,
-                'model': document.get('model', ''), 'wheel_curves': document.get('wheel_curves', {})}
+                'model': document.get('model', ''), 'wheel_curves': document.get('wheel_curves', {}),
+                'curve': document.get('curve', []), 'angular_curve': document.get('angular_curve', [])}
 
     def artifacts(self, force=False):
         now = time.monotonic()
@@ -614,6 +616,7 @@ class Workflow:
                        'fused_pose': self.fused_pose,
                        'hand_push': self.hand_push,
                        'imu_calibration': self.imu_calibration.snapshot() if self.imu_calibration else None,
+                       'imu_firmware': self.imu_firmware,
                        'drive_calibration': self.drive_status() if self.drive_calibration else None,
                        'gnss_tracking': ('off' if self.geo_alignment is None else
                                          'ready' if self.map_reference and self.fix_position() else 'waiting'),
@@ -752,6 +755,7 @@ class Workflow:
             with self.lock:
                 if imu_session:
                     self.imu_calibration = None
+        self.imu_firmware = None
                     self.session_open = False
                 self.status = 'idle'
             return
@@ -810,6 +814,7 @@ class Workflow:
                 self.imu = self.fix = None
             if imu_session:
                 self.imu_calibration = None
+        self.imu_firmware = None
                 self.session_open = bool(remaining)
             if drive_session:
                 self.drive_calibration = None
@@ -853,10 +858,19 @@ class Workflow:
                 raise RuntimeError('请先登录工控机桌面，再打开 Gazebo 窗口')
         self.start_world_process(['gz', 'sim', '-g', '--gui-config', str(config)], 'gui', env)
 
+    def read_imu_firmware(self, imu_port):
+        import serial
+
+        with serial.Serial(imu_port, 460800, timeout=.05, write_timeout=.5, exclusive=True) as port:
+            info = H30Serial(port).read_firmware_status()
+        with self.lock:
+            self.imu_firmware = info
+
     def start_hardware(self, config, environment):
         if config and config['source'] == 'sensors':
             if native_serial():
                 require_native_ports(config['sensor_ports'].values())
+                self.read_imu_firmware(config['sensor_ports']['imu'])
             return
         base_exists = bool(self.node.get_publishers_info_by_topic('/vehicle/base_connected'))
         args = ['ros2', 'run', 'nav_car_control', 'real_base', '--ros-args']
@@ -1157,6 +1171,7 @@ class Workflow:
             self.world_id = self.world_id if failure else None
             self.clock_received = self.imu_received = 0.0
             self.h30_received = 0.0
+            self.imu_firmware = None
             self.sim_time = 0.0
             self.fix = self.imu = None
             self.imu_heading_origin = None
@@ -1764,6 +1779,7 @@ class Workflow:
             result['north_declination_deg'] = declination
             with self.lock:
                 calibration.applied, calibration.phase = result, 'applied'
+            self.read_imu_firmware(calibration.port)
             write_json(calibration.directory / 'result.json', result)
             write_json(calibration.directory.parent / 'active.json', result)
         finally:
