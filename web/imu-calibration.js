@@ -1,4 +1,5 @@
 import { act, byId, poll, showMessage } from './workbench.js';
+import { updateTelemetry } from './telemetry.js';
 
 const steps = {
   setup: ['step-stationary', '保持轮椅静止', '采集静止数据', 'imu_stationary'],
@@ -103,6 +104,7 @@ function update(next) {
   const topText = byId('imu-top-text');
   if (topDot) topDot.className = 'dot ' + (calibration.online ? 'online' : 'warn');
   if (topText) topText.textContent = calibration.online ? 'H30 在线' : '等待 H30';
+  updateTelemetry(state);
   byId('finish').disabled = busy;
   byId('turn-meter').hidden = phase !== 'turning';
   byId('coverage').value = calibration.coverage_deg;

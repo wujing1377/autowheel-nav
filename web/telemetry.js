@@ -241,6 +241,12 @@ export function updateTelemetry(state, ids = {}) {
   const baseDot = byId('base-status-dot');
   if (baseDot) baseDot.className = `dot ${bInfo.level}`;
 
+  const joy = env.joy_state;
+  const joyDot = byId('joy-dot');
+  const joyStatusEl = byId('joy-status');
+  if (joyDot) joyDot.className = 'dot ' + (joy === 'released' ? 'ok' : joy === 'awaiting_start' ? 'cyan' : joy === 'disconnected' ? 'error' : '');
+  if (joyStatusEl) joyStatusEl.textContent = joy === 'awaiting_start' ? '手柄接管' : joy === 'released' ? '已放行' : joy === 'disconnected' ? '手柄离线' : '手柄';
+
   const activeSet = Array.isArray(state?.active_sensors) ? new Set(state.active_sensors) : null;
   const sensorDefs = [
     ['c16', 'C16'],

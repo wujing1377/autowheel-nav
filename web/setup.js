@@ -95,6 +95,11 @@ function update(state) {
   byId('env-dot').className = 'dot ' + (connected ? 'ok' : state.action === 'start_environment' ? 'warn' : '');
   byId('env-text').textContent = connected ? '端口已连接' : state.action === 'start_environment' ? '连接中…' : '待连接端口';
   byId('esp-dot').className = 'dot ' + (world.base_connected ? 'ok' : '');
+  const joy = world.joy_state;
+  const joyDot = byId('joy-dot');
+  const joyText = byId('joy-status');
+  if (joyDot) joyDot.className = 'dot ' + (joy === 'released' ? 'ok' : joy === 'awaiting_start' ? 'cyan' : joy === 'disconnected' ? 'error' : '');
+  if (joyText) joyText.textContent = joy === 'awaiting_start' ? '手柄接管' : joy === 'released' ? '手柄就绪' : joy === 'disconnected' ? '手柄离线' : '手柄';
 
   const trim = state.telemetry?.base?.trim;
   byId('trim-preview').textContent = trim?.queried ? `L${trim.left_pm} / R${trim.right_pm}‰` : '—';
