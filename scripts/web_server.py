@@ -43,6 +43,8 @@ class MapCache:
         self.pose_pub = self.node.create_publisher(PoseStamped, '/web/vehicle_pose', 10)
         self.cloud_pub = self.node.create_publisher(String, '/web/cloud', 10)
         self.aligned_pub = self.node.create_publisher(String, '/web/aligned_cloud', 10)
+        self.ndt_map_pub = self.node.create_publisher(String, '/web/ndt_map', qos)
+        self.node.create_subscription(PointCloud2, '/ndt_map', self.on_ndt_map, qos)
         suffix = '/self_filtered' if self_filtered else ''
         self.node.create_subscription(PointCloud2, '/lidar_16/points' + suffix,
                                       lambda msg: self.on_cloud(msg, 'cloud3d'), qos_profile_sensor_data)
@@ -186,6 +188,12 @@ class MapCache:
         if self.aligned_pub.get_subscription_count() > 0 and msg.header.frame_id == 'map':
             self.aligned_pub.publish(String(data=json.dumps(self.xy(self.points(msg)), separators=(',', ':'))))
 
+    def on_ndt_map(self, msg):
+        pts = read_points_numpy(msg, field_names=('x', 'y', 'z'), skip_nans=True)
+        pts = pts[np.isfinite(pts).all(axis=1)]
+        step = max(1, (len(pts) + 4999) // 5000)
+        self.ndt_map_pub.publish(String(data=json.dumps({'points': self.xy(pts[::step])}, separators=(',', ':'))))
+
     def update_visualization(self):
         self.update_costmap_frames()
         try:
@@ -240,6 +248,7 @@ class MapCache:
             self.revision += 1
         self.tf.clear()
         self.last_pose_stamp = None
+        self.ndt_map_pub.publish(String(data='{"points":[]}'))
 
 
 def png_chunk(kind, data):

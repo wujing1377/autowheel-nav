@@ -301,6 +301,7 @@ class DriveCalibrator(Node):
         self.pending_notice = ''
         self.joy_cal = None
         self.joy_cal_stamp_ns = 0
+        self.joy_brake = False
         self.manual_seg = None
         self.manual_segments = []
         self.manual_analysis = None
@@ -429,6 +430,7 @@ class DriveCalibrator(Node):
             self._fail('收到急停刹车，标定已中止')
 
     def _on_joy_brake(self, msg):
+        self.joy_brake = bool(msg.data)
         if msg.data and self.state in ('releasing_joy', 'static', 'run', 'hold', 'stop'):
             self._fail('收到手柄刹车，标定已中止')
 

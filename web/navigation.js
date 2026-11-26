@@ -119,6 +119,10 @@ function connect(port) {
     if (data.source && data.scan2d) layers[data.source] = [ts, data.scan2d];
     if (data.obstacle3d) layers.obstacle3d = [ts, data.obstacle3d];
   });
+  new ROSLIB.Topic({ ros, name: '/web/ndt_map', messageType: 'std_msgs/String', queue_length: 1 }).subscribe(msg => {
+    const data = JSON.parse(msg.data);
+    layers.ndt_map = [performance.now(), data.points || []];
+  });
   new ROSLIB.Topic({ ros, name: '/ndt/trajectory', messageType: 'nav_msgs/Path', throttle_rate: 200 }).subscribe(msg => {
     trajectory = (msg.poses || []).map(p => [p.pose.position.x, p.pose.position.y]);
   });
@@ -377,14 +381,15 @@ function draw(now) {
     }
     ctx.stroke();
 
-    function points(key, color, size) {
+    function points(key, color, size, persist = false) {
       const stream = layers[key];
-      if (!stream || now - stream[0] > 1800) return;
+      if (!stream || (!persist && now - stream[0] > 1800)) return;
       ctx.fillStyle = color;
       const pts = stream[1];
       for (let i = 0; i < pts.length; i += 2) ctx.fillRect(x(pts[i]) - size / 2, y(pts[i + 1]) - size / 2, size, size);
     }
     if (byId('show-scans').checked) {
+      points('ndt_map', 'rgba(148, 163, 184, 0.45)', 1.6, true);
       points('obstacle3d', 'rgba(56, 189, 248, 0.55)', 2.0);
       points('scan_left', '#F59E0B', 2.3);
       points('scan_right', '#A78BFA', 2.3);

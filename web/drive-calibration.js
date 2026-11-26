@@ -93,6 +93,10 @@ function connect(port) {
     if (data.source && data.scan2d) layers[data.source] = [ts, data.scan2d];
     if (data.source && data.base) layers[data.source + '_base'] = [ts, data.base];
   });
+  new ROSLIB.Topic({ ros, name: '/web/ndt_map', messageType: 'std_msgs/String', queue_length: 1 }).subscribe(msg => {
+    const data = JSON.parse(msg.data);
+    layers.ndt_map = [performance.now(), data.points || []];
+  });
 }
 
 function resolveKind(seg) {
@@ -466,14 +470,17 @@ function draw(now) {
     }
     ctx.stroke();
 
-    function points(key, color, size) {
+    function points(key, color, size, persist = false) {
       const stream = layers[key];
-      if (!stream || now - stream[0] > 1800) return;
+      if (!stream || (!persist && now - stream[0] > 1800)) return;
       ctx.fillStyle = color;
       const pts = stream[1];
       for (let i = 0; i < pts.length; i += 2) ctx.fillRect(x(pts[i]) - size / 2, y(pts[i + 1]) - size / 2, size, size);
     }
-    if (byId('show-cloud').checked) points('cloud', 'rgba(56, 189, 248, 0.55)', 1.7);
+    if (byId('show-cloud').checked) {
+      points('ndt_map', 'rgba(148, 163, 184, 0.55)', 1.6, true);
+      points('cloud', 'rgba(56, 189, 248, 0.85)', 2.0);
+    }
     if (byId('show-scans').checked) {
       points('scan_left', '#F59E0B', 2.2);
       points('scan_right', '#A78BFA', 2.2);
