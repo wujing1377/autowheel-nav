@@ -20,6 +20,7 @@ from nav_msgs.msg import Odometry
 from lifecycle_msgs.msg import State, Transition
 from lifecycle_msgs.srv import ChangeState, GetState
 from rcl_interfaces.srv import GetParameters, SetParameters, SetParametersAtomically
+from rclpy.callback_groups import ReentrantCallbackGroup
 from rclpy.parameter import Parameter
 from rclpy.qos import qos_profile_sensor_data
 from rosgraph_msgs.msg import Clock
@@ -133,24 +134,26 @@ class Workflow:
         self.initial_pose = self.node.create_publisher(PoseWithCovarianceStamped, '/initialpose', 10)
         self.events = self.node.create_publisher(String, '/workflow/events', 10)
         self.cal_arm_pub = self.node.create_publisher(Bool, '/vehicle/calibration_arm', 10)
+        cb_group = ReentrantCallbackGroup()
         self.clients = {
             'motor_params': self.node.create_client(
-                SetParameters, '/real_base/set_parameters' if hardware else '/dc_motor/set_parameters'),
-            'motor_get': self.node.create_client(GetParameters, '/real_base/get_parameters') if hardware else None,
-            'gamepad_get': self.node.create_client(GetParameters, '/xbox_gamepad/get_parameters') if hardware else None,
-            'stop': self.node.create_client(SetBool, '/vehicle/stop'),
-            'freeze_map': self.node.create_client(SetBool, '/ndt/freeze_map'),
-            'drive_abort': self.node.create_client(Trigger, '/vehicle/calibration/abort'),
-            'drive_undo': self.node.create_client(Trigger, '/vehicle/calibration/undo'),
-            'drive_clear': self.node.create_client(Trigger, '/vehicle/calibration/clear'),
-            'drive_finish': self.node.create_client(Trigger, '/vehicle/calibration/complete'),
-            'gnss_reference': self.node.create_client(SetParametersAtomically, '/core_ekf/set_parameters_atomically'),
-            'save': self.node.create_client(Trigger, '/ndt/save_map'),
-            'map_state': self.node.create_client(GetState, '/map_server/get_state'),
-            'map_transition': self.node.create_client(ChangeState, '/map_server/change_state'),
-            'nav_speed': self.node.create_client(SetParameters, '/controller_server/set_parameters'),
-            'cancel_pose': self.node.create_client(CancelGoal, '/navigate_to_pose/_action/cancel_goal'),
-            'cancel_path': self.node.create_client(CancelGoal, '/navigate_through_poses/_action/cancel_goal'),
+                SetParameters, '/real_base/set_parameters' if hardware else '/dc_motor/set_parameters',
+                callback_group=cb_group),
+            'motor_get': self.node.create_client(GetParameters, '/real_base/get_parameters', callback_group=cb_group) if hardware else None,
+            'gamepad_get': self.node.create_client(GetParameters, '/xbox_gamepad/get_parameters', callback_group=cb_group) if hardware else None,
+            'stop': self.node.create_client(SetBool, '/vehicle/stop', callback_group=cb_group),
+            'freeze_map': self.node.create_client(SetBool, '/ndt/freeze_map', callback_group=cb_group),
+            'drive_abort': self.node.create_client(Trigger, '/vehicle/calibration/abort', callback_group=cb_group),
+            'drive_undo': self.node.create_client(Trigger, '/vehicle/calibration/undo', callback_group=cb_group),
+            'drive_clear': self.node.create_client(Trigger, '/vehicle/calibration/clear', callback_group=cb_group),
+            'drive_finish': self.node.create_client(Trigger, '/vehicle/calibration/complete', callback_group=cb_group),
+            'gnss_reference': self.node.create_client(SetParametersAtomically, '/core_ekf/set_parameters_atomically', callback_group=cb_group),
+            'save': self.node.create_client(Trigger, '/ndt/save_map', callback_group=cb_group),
+            'map_state': self.node.create_client(GetState, '/map_server/get_state', callback_group=cb_group),
+            'map_transition': self.node.create_client(ChangeState, '/map_server/change_state', callback_group=cb_group),
+            'nav_speed': self.node.create_client(SetParameters, '/controller_server/set_parameters', callback_group=cb_group),
+            'cancel_pose': self.node.create_client(CancelGoal, '/navigate_to_pose/_action/cancel_goal', callback_group=cb_group),
+            'cancel_path': self.node.create_client(CancelGoal, '/navigate_through_poses/_action/cancel_goal', callback_group=cb_group),
         }
         self.subscriptions = [
             self.node.create_subscription(Clock, '/clock', self.on_clock, qos_profile_sensor_data),
@@ -532,7 +535,7 @@ class Workflow:
             try:
                 summary = self.calibration_summary(active_cal)
                 summary['environment'] = 'hardware'
-                calibrations.insert(0, summary)
+                calibrations.append(summary)
             except (OSError, ValueError, KeyError, TypeError):
                 pass
         for path in sorted((self.root / 'log/workflow_runs').glob('*/session.json'), reverse=True):
@@ -1324,11 +1327,6 @@ class Workflow:
         ros_clock = 'false' if self.hardware else 'true'
         if self.hardware:
             topics.extend((*SENSOR_TOPICS, *BASE_TOPICS))
-        self.start_process(record_command(run / 'bag', topics, (*clock_args, '--include-hidden-topics')),
-                           'bag', environment)
-        base = self.path(map_base) if map_base else run / 'map'
-        (run / 'ekf_map_origin.yaml').write_text(yaml.safe_dump(
-            {'core_ekf': {'ros__parameters': self.gnss_parameters(reference)}}))
         if not hand_push and (not self.hardware or calibration):
             response = self.request_service('motor_params', SetParameters.Request(parameters=[
                 Parameter('calibration_file', value=str(self.path(calibration)) if calibration else '').to_parameter_msg()
@@ -1337,6 +1335,11 @@ class Workflow:
                 raise RuntimeError('底盘标定服务无响应')
             if not response.results[0].successful:
                 raise RuntimeError(response.results[0].reason or '无法加载车辆标定')
+        self.start_process(record_command(run / 'bag', topics, (*clock_args, '--include-hidden-topics')),
+                           'bag', environment)
+        base = self.path(map_base) if map_base else run / 'map'
+        (run / 'ekf_map_origin.yaml').write_text(yaml.safe_dump(
+            {'core_ekf': {'ros__parameters': self.gnss_parameters(reference)}}))
         launch_settings = []
         use_nav = module != 'calibration' and not hand_push
         if use_nav:

@@ -37,17 +37,14 @@ async function loadPorts() {
 }
 
 function syncSelect(select, items, emptyLabel, getValue, getLabel) {
+  const rows = items.length ? items.map(item => [getValue(item), getLabel(item)]) : [['', emptyLabel]];
+  const sig = JSON.stringify(rows);
+  if (select.dataset.sig === sig) return;
+  select.dataset.sig = sig;
   const prev = select.value;
   select.replaceChildren();
-  if (!items.length) {
-    select.add(new Option(emptyLabel, ''));
-    select.value = '';
-    return;
-  }
-  for (const item of items) {
-    select.add(new Option(getLabel(item), getValue(item)));
-  }
-  select.value = items.some(item => getValue(item) === prev) ? prev : getValue(items[0]);
+  for (const [val, lbl] of rows) select.add(new Option(lbl, val));
+  select.value = rows.some(([val]) => val === prev) ? prev : rows[0][0];
 }
 
 function renderCalibCurve(cal) {
@@ -136,8 +133,12 @@ function update(state) {
     calBadge.className = 'tag-pill ' + (calibrations.length ? 'green' : '');
   }
 
-  syncSelect(byId('calib-select'), calibrations, '需先标定', c => c.path,
-    c => c.path === 'calibration/real_drive.json' ? '默认标定' : c.path.split('/').slice(-2).join('/'));
+  syncSelect(byId('calib-select'), calibrations, '需先标定', c => c.path, c => {
+    if (c.path === 'calibration/real_drive.json') return '出厂/默认标定';
+    const dir = c.path.split('/').at(-2) || '';
+    const m = dir.match(/^\d{4}(\d{2})(\d{2})-(\d{2})(\d{2})/);
+    return m ? `${m[1]}-${m[2]} ${m[3]}:${m[4]} 实测` : dir;
+  });
   syncSelect(byId('map-select'), maps, '暂无地图', m => m.path, m => m.label);
   const activeCal = calibrations.find(c => c.path === byId('calib-select').value) || calibrations[0];
   renderCalibCurve(activeCal);
@@ -161,7 +162,7 @@ function update(state) {
   byId('next').classList.toggle('locked', !connected);
   byId('enter').disabled = !connected || !world.imu_calibration_ready || state.busy || requested;
   byId('enter-drive').disabled = !connected || !world.ready || state.busy || requested;
-  byId('calib-select').disabled = !connected || !calibrations.length || state.busy || requested;
+  byId('calib-select').disabled = !calibrations.length || state.busy || requested;
   byId('enter-mapping').disabled = !connected || !world.ready || !calibrations.length || state.busy || requested;
   byId('map-select').disabled = !connected || !maps.length || state.busy || requested;
   byId('enter-navigation').disabled = !connected || !world.ready || !maps.length || state.busy || requested;

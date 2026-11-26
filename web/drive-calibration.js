@@ -477,10 +477,8 @@ function draw(now) {
       const pts = stream[1];
       for (let i = 0; i < pts.length; i += 2) ctx.fillRect(x(pts[i]) - size / 2, y(pts[i + 1]) - size / 2, size, size);
     }
-    if (byId('show-cloud').checked) {
-      points('ndt_map', 'rgba(148, 163, 184, 0.55)', 1.6, true);
-      points('cloud', 'rgba(56, 189, 248, 0.85)', 2.0);
-    }
+    if (byId('show-ndt-map')?.checked) points('ndt_map', 'rgba(148, 163, 184, 0.55)', 1.6, true);
+    if (byId('show-cloud')?.checked) points('cloud', 'rgba(56, 189, 248, 0.85)', 2.0);
     if (byId('show-scans').checked) {
       points('scan_left', '#F59E0B', 2.2);
       points('scan_right', '#A78BFA', 2.2);

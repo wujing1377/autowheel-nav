@@ -388,8 +388,8 @@ function draw(now) {
       const pts = stream[1];
       for (let i = 0; i < pts.length; i += 2) ctx.fillRect(x(pts[i]) - size / 2, y(pts[i + 1]) - size / 2, size, size);
     }
+    if (byId('show-ndt-map')?.checked) points('ndt_map', 'rgba(148, 163, 184, 0.45)', 1.6, true);
     if (byId('show-scans').checked) {
-      points('ndt_map', 'rgba(148, 163, 184, 0.45)', 1.6, true);
       points('obstacle3d', 'rgba(56, 189, 248, 0.55)', 2.0);
       points('scan_left', '#F59E0B', 2.3);
       points('scan_right', '#A78BFA', 2.3);

@@ -15,6 +15,7 @@ import numpy as np
 import rclpy
 from geometry_msgs.msg import PoseStamped
 from nav_msgs.msg import OccupancyGrid
+from rclpy.executors import MultiThreadedExecutor
 from rclpy.parameter import Parameter
 from rclpy.qos import DurabilityPolicy, QoSProfile, ReliabilityPolicy, qos_profile_sensor_data
 from rclpy.time import Time
@@ -422,9 +423,11 @@ def main():
     rclpy.init(signal_handler_options=SignalHandlerOptions.NO)
     cache = MapCache(simulation=args.workflow and not args.hardware, self_filtered=args.workflow and args.hardware)
     DashboardHandler.map_cache = cache
+    executor = MultiThreadedExecutor(num_threads=4)
+    executor.add_node(cache.node)
     def spin_ros():
         try:
-            rclpy.spin(cache.node)
+            executor.spin()
         except rclpy.executors.ExternalShutdownException:
             pass
 

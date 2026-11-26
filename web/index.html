@@ -94,10 +94,12 @@
       <canvas id="map" aria-label="实时点云与定位轨迹"></canvas>
 
       <div class="vp-top-left">
-        <label class="layer-chip glass"><input type="checkbox" id="show-cloud" checked><span class="sw" style="background:#38BDF8"></span>点云</label>
-        <label class="layer-chip glass"><input type="checkbox" id="show-scans" checked><span class="sw" style="background:#F59E0B"></span>N10</label>
+        <label class="layer-chip glass"><input type="checkbox" id="show-ndt-map" checked><span class="sw" style="background:#94A3B8"></span>局部图</label>
+        <label class="layer-chip glass"><input type="checkbox" id="show-cloud" checked><span class="sw" style="background:#38BDF8"></span>实时点云</label>
+        <label class="layer-chip glass"><input type="checkbox" id="show-scans" checked><span class="sw" style="background:#F59E0B"></span><span class="sw" style="background:#A78BFA"></span>N10 左右</label>
         <label class="layer-chip glass"><input type="checkbox" id="show-path" checked><span class="sw" style="background:#34D399"></span>轨迹</label>
         <label class="layer-chip glass"><input type="checkbox" id="show-nav-scan"><span class="sw" style="background:#F472B6"></span>切片</label>
+        <span class="layer-chip glass" style="cursor:default;color:var(--text-secondary)"><span class="sw" style="background:#38BDF8;border-radius:99px;opacity:1"></span>自车朝向</span>
       </div>
 
       <div class="vp-bottom-left">

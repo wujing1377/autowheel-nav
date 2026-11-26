@@ -357,7 +357,7 @@ select option { background: var(--bg-dock); color: var(--text-primary); }
 }
 .layer-chip input { position: absolute; opacity: 0; pointer-events: none; }
 .layer-chip:has(input:checked) { color: var(--text-primary); border-color: var(--line-strong); }
-.layer-chip .sw { width: 6px; height: 6px; border-radius: 2px; opacity: 0.4; }
+.layer-chip .sw { width: 7px; height: 7px; border-radius: 2px; opacity: 0.35; }
 .layer-chip:has(input:checked) .sw { opacity: 1; }
 
 /* Bottom-Left Scale & Inline Pose */
