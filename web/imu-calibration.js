@@ -99,6 +99,10 @@ function update(next) {
   byId('instruction').textContent = instruction(calibration);
   byId('connection').textContent = calibration.online ? 'H30 在线' : '等待 H30';
   byId('connection').classList.toggle('online', calibration.online);
+  const topDot = byId('imu-top-dot');
+  const topText = byId('imu-top-text');
+  if (topDot) topDot.className = 'dot ' + (calibration.online ? 'online' : 'warn');
+  if (topText) topText.textContent = calibration.online ? 'H30 在线' : '等待 H30';
   byId('finish').disabled = busy;
   byId('turn-meter').hidden = phase !== 'turning';
   byId('coverage').value = calibration.coverage_deg;

@@ -241,6 +241,36 @@ export function updateTelemetry(state, ids = {}) {
   const baseDot = byId('base-status-dot');
   if (baseDot) baseDot.className = `dot ${bInfo.level}`;
 
+  const activeSet = Array.isArray(state?.active_sensors) ? new Set(state.active_sensors) : null;
+  const sensorDefs = [
+    ['c16', 'C16'],
+    ['imu', 'IMU'],
+    ['n10', '左 N10'],
+    ['n10_right', '右 N10'],
+    ['gnss', 'GNSS'],
+  ];
+  const topSensors = byId('topbar-sensors');
+  if (topSensors) {
+    const chips = [];
+    for (const [key, label] of sensorDefs) {
+      if (activeSet && !activeSet.has(key)) continue;
+      const info = sensors[key];
+      if (!info && env.kind === 'hardware') continue;
+      let dotCls = 'ok';
+      if (info) {
+        if (info.online === true || (info.online === null && Number.isFinite(info.hz) && info.hz > 0)) dotCls = 'online';
+        else if (info.online === false) dotCls = 'error';
+        else dotCls = 'warn';
+      }
+      chips.push(`<div class="health-div"></div><div class="health-chip"><span class="dot ${dotCls}"></span><span>${label}</span></div>`);
+    }
+    const html = chips.join('');
+    if (topSensors.dataset.sig !== html) {
+      topSensors.dataset.sig = html;
+      topSensors.innerHTML = html;
+    }
+  }
+
   // 3. Dedicated telemetry panel
   const panel = byId(ids.panelId || 'telemetry-panel');
   if (!panel) return;
@@ -294,19 +324,12 @@ export function updateTelemetry(state, ids = {}) {
   byId('tel-map-stats').textContent = `${fmtCount(ndt.input_points)} → ${fmtCount(ndt.target_points)}`;
   byId('tel-map-sub').textContent = `${state?.keyframes ?? 0} KF · ${ndt.rejects ?? 0} 拒`;
 
-  // Sensors
-  const sensorDefs = [
-    ['c16', 'C16'],
-    ['imu', 'IMU'],
-    ['n10', '左 N10'],
-    ['n10_right', '右 N10'],
-    ['gnss', 'GNSS'],
-  ];
+  // Sensors (filtered strictly to active session sensors)
   const rows = [];
   for (const [key, label] of sensorDefs) {
+    if (activeSet && !activeSet.has(key)) continue;
     const info = sensors[key];
     if (!info) continue;
-    if ((key === 'gnss' || key === 'n10_right') && info.online === false && info.age_s === null && info.hz === null) continue;
     let dotCls = '';
     if (info.online === true || (info.online === null && Number.isFinite(info.hz) && info.hz > 0)) dotCls = 'ok';
     else if (info.online === false) dotCls = 'err';

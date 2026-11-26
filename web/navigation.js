@@ -245,6 +245,9 @@ function update(next) {
   trackEl.textContent = healthLabels[state.ndt_health] || state.ndt_health || '—';
   trackEl.className = state.ndt_health === 'healthy' ? 'ok' : state.ndt_health === 'lost' ? 'err' : '';
 
+  const isNav = state.module === 'navigation';
+  byId('nav-ready-div').hidden = !isNav;
+  byId('nav-ready-chip').hidden = !isNav;
   byId('nav-ready').textContent = state.navigation_ready ? 'Nav2' : 'Nav2 启动中';
   byId('nav-ready-dot').className = 'dot ' + (state.navigation_ready ? 'ok' : 'warn');
   updateTelemetry(state);

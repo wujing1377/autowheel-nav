@@ -9,8 +9,15 @@
 </head>
 <body>
   <header class="topbar">
-    <span class="brand">轮椅工作台</span>
-    <button type="button" class="secondary" id="finish">结束会话</button>
+    <div class="tb-left">
+      <div class="breadcrumb"><span class="root">轮椅工作台</span><span class="sep">/</span><span class="curr">IMU 标定</span></div>
+    </div>
+    <div class="health-strip">
+      <div class="health-chip"><span id="imu-top-dot" class="dot"></span><span id="imu-top-text">H30 IMU</span></div>
+    </div>
+    <div class="tb-right">
+      <button type="button" class="btn-ghost" id="finish">结束</button>
+    </div>
   </header>
   <main class="imu-page">
     <header class="session-heading">

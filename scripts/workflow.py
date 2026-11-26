@@ -605,7 +605,20 @@ class Workflow:
                              joy_state=self.joy_state if now - self.joy_received < 2.0 else None,
                              sensor_links={key: self.sensor_online(key) for key in ('c16', 'n10', 'n10_right', 'imu', 'gnss')},
                              imu_calibration_ready=self.imu_calibration_ready())
+            if not self.session_open:
+                active_sensors = []
+            elif self.hardware and self.active_session_ports:
+                active_sensors = (['c16'] if self.active_c16 else []) + [
+                    key for key in ('imu', 'n10', 'n10_right', 'gnss') if key in self.active_session_ports
+                ]
+            elif self.module == 'imu_calibration':
+                active_sensors = ['imu']
+            elif self.module == 'calibration':
+                active_sensors = ['c16', 'imu']
+            else:
+                active_sensors = ['c16', 'imu', 'n10', 'gnss']
             payload = {'enabled': True, 'environment': world, 'gnss_seed': self.gnss_seed(),
+                       'active_sensors': active_sensors,
                        'saved_map': self.session + '/map' if self.saved and self.module == 'mapping' else None, 'module': self.module, 'status': self.status, 'busy': self.busy,
                        'error': self.error, 'session': self.session, 'session_open': self.session_open,
                        'action': self.action, 'saved': self.saved,
