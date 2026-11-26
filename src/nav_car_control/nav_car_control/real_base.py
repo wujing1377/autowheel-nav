@@ -238,6 +238,7 @@ class RealBase(Node):
         if not self.joy_takeover:
             self.cancel_nav_pub.publish(Empty())
         self.joy_takeover = True
+        self.coast = False
         self.pwm = self.velocity = None
 
     def _on_joy_brake(self, message):
@@ -365,8 +366,6 @@ class RealBase(Node):
     def _target(self, now):
         if self.stop_latched:
             return BRAKE
-        if self.coast:
-            return 'C', 0, 0
         if self._joy_braking(now):
             return BRAKE
         drive_mode = 'D'
@@ -388,6 +387,8 @@ class RealBase(Node):
                 wheel_duties = forward - yaw, forward + yaw
             else:
                 return 'C', 0, 0
+        elif self.coast:
+            return 'C', 0, 0
         elif now - self.calibration_brake_at < 0.20:
             return BRAKE
         elif self.pwm and now - self.pwm[0] < 0.25:
