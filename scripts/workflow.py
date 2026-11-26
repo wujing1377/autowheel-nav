@@ -813,7 +813,6 @@ class Workflow:
                 self.imu = self.fix = None
             if imu_session:
                 self.imu_calibration = None
-        self.imu_firmware = None
                 self.session_open = bool(remaining)
             if drive_session:
                 self.drive_calibration = None
