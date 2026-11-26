@@ -133,12 +133,15 @@ class DriveCalibrator(Node):
                                  for kind in ('linear', 'angular')
                                  for index in range(self.iterations, -1, -1) for sign in (1, -1)]
         if self.workbench_phase:
-            if self.workbench_phase not in ('linear', 'angular') or not 0.001 <= self.duty_limit <= 1.0:
+            if self.workbench_phase not in ('linear', 'angular', 'manual') or not 0.001 <= self.duty_limit <= 1.0:
                 raise ValueError('invalid workbench calibration phase or duty limit')
-            # ESP32 has one count per 0.001 duty. Merge repeated or zero commands.
-            self.sequence = list(dict.fromkeys((kind, round(duty * self.duty_limit, 3))
-                                 for kind, duty in self.sequence if kind == self.workbench_phase
-                                 and round(duty * self.duty_limit, 3)))
+            if self.workbench_phase == 'manual':
+                self.sequence = []
+            else:
+                # ESP32 has one count per 0.001 duty. Merge repeated or zero commands.
+                self.sequence = list(dict.fromkeys((kind, round(duty * self.duty_limit, 3))
+                                     for kind, duty in self.sequence if kind == self.workbench_phase
+                                     and round(duty * self.duty_limit, 3)))
         self.require_warmup = bool(self.get_parameter('require_warmup').value)
         self.simulated = bool(self.get_parameter('simulated').value)
         self.auto_push = self.simulated and bool(self.get_parameter('auto_push').value)
