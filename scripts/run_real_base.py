@@ -19,7 +19,9 @@ def main():
     root = Path(__file__).resolve().parents[1]
     profile_path = os.environ['NAV_CAR_HARDWARE_PROFILE']
     profile = json.loads(Path(profile_path).read_text())
-    active_curve = root / 'calibration/real_drive.json'
+    active_curve = root / 'calibration/active_real_drive.json'
+    default_curve = root / 'calibration/real_drive.json'
+    chosen_curve = active_curve if active_curve.is_file() else default_curve
     base_params = {
         'serial_port': profile['serial_port'],
         'serial_startup_delay': 0.5,
@@ -27,7 +29,7 @@ def main():
         'left_sign': profile.get('left_sign', 1),
         'right_sign': profile.get('right_sign', 1),
         'track_m': profile.get('track_m', 0.0),
-        'calibration_file': str(active_curve) if active_curve.is_file() else profile.get('calibration_file', ''),
+        'calibration_file': str(chosen_curve) if chosen_curve.is_file() else profile.get('calibration_file', ''),
     }
     gamepad_params = profile.get('gamepad', {})
     log_dir = root / 'log/real_base'

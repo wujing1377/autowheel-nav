@@ -1587,11 +1587,11 @@ class Workflow:
         right_pm = int(trim.get('right_pm', 1000))
 
         output = self.path(self.session) / 'drive.json'
-        active = self.root / 'calibration/real_drive.json'
+        active = self.root / 'calibration/active_real_drive.json'
         compact_result = {k: v for k, v in result.items() if k != 'segments'}
         write_json(output, compact_result)
         active.parent.mkdir(parents=True, exist_ok=True)
-        pending = active.with_name('real_drive.pending.json')
+        pending = active.with_name('active_real_drive.pending.json')
         write_json(pending, compact_result)
         response = self.request_service('motor_params', SetParameters.Request(parameters=[
             Parameter('left_trim_pm', value=left_pm).to_parameter_msg(),

@@ -11,6 +11,8 @@ maps/*.yaml
 *.swp
 __pycache__/
 *.pyc
+calibration/active_real_drive.json
+calibration/active_real_drive.pending.json
 calibration/real_drive.pending.json
 calibration/*.tmp
 firmware/*/build/

@@ -134,7 +134,7 @@ function update(state) {
   }
 
   syncSelect(byId('calib-select'), calibrations, '需先标定', c => c.path, c => {
-    if (c.path === 'calibration/real_drive.json') return '出厂/默认标定';
+    if (c.path === 'calibration/real_drive.json') return '出厂默认标定';
     const dir = c.path.split('/').at(-2) || '';
     const m = dir.match(/^\d{4}(\d{2})(\d{2})-(\d{2})(\d{2})/);
     return m ? `${m[1]}-${m[2]} ${m[3]}:${m[4]} 实测` : dir;
