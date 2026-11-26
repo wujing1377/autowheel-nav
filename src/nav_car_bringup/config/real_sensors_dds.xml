@@ -6,6 +6,9 @@
       <type>UDPv4</type>
       <sendBufferSize>16777216</sendBufferSize>
       <receiveBufferSize>16777216</receiveBufferSize>
+      <interfaceWhiteList>
+        <address>127.0.0.1</address>
+      </interfaceWhiteList>
     </transport_descriptor>
   </transport_descriptors>
   <participant profile_name="real_sensors" is_default_profile="true">
