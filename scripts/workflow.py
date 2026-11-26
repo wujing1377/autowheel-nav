@@ -102,6 +102,9 @@ class Workflow:
         self.ndt_history = deque(maxlen=60)
         self.ekf_diag = {}
         self.nav_speed = 0.50
+        self.nav_stop_front = 0.88
+        self.nav_inflation_radius = 0.50
+        self.nav_min_obstacle_height = 0.08
         self.fix = None
         self.imu = None
         self.imu_heading_origin = None
@@ -153,6 +156,12 @@ class Workflow:
             'map_state': self.node.create_client(GetState, '/map_server/get_state', callback_group=cb_group),
             'map_transition': self.node.create_client(ChangeState, '/map_server/change_state', callback_group=cb_group),
             'nav_speed': self.node.create_client(SetParameters, '/controller_server/set_parameters', callback_group=cb_group),
+            'local_costmap_params': self.node.create_client(
+                SetParameters, '/local_costmap/local_costmap/set_parameters', callback_group=cb_group),
+            'global_costmap_params': self.node.create_client(
+                SetParameters, '/global_costmap/global_costmap/set_parameters', callback_group=cb_group),
+            'collision_monitor_params': self.node.create_client(
+                SetParameters, '/collision_monitor/set_parameters', callback_group=cb_group),
             'cancel_pose': self.node.create_client(CancelGoal, '/navigate_to_pose/_action/cancel_goal', callback_group=cb_group),
             'cancel_path': self.node.create_client(CancelGoal, '/navigate_through_poses/_action/cancel_goal', callback_group=cb_group),
         }
@@ -1370,12 +1379,16 @@ class Workflow:
         if use_nav:
             template = Path(get_package_share_directory('nav_car_bringup')) / 'config/nav2_params.yaml'
             nav_params = yaml.safe_load(template.read_text())
-            nav_params['controller_server']['ros__parameters']['FollowPath']['desired_linear_vel'] = settings['nav_speed_mps']
+            nav_params['controller_server']['ros__parameters']['FollowPath']['vx_max'] = settings['nav_speed_mps']
+            local = nav_params['local_costmap']['local_costmap']['ros__parameters']
+            glob = nav_params['global_costmap']['global_costmap']['ros__parameters']
+            collision = nav_params['collision_monitor']['ros__parameters']
+            local['inflation_layer']['inflation_radius'] = settings['inflation_radius']
+            glob['inflation_layer']['inflation_radius'] = settings['inflation_radius']
+            local['voxel_layer']['lidar_3d']['min_obstacle_height'] = settings['min_obstacle_height']
+            collision['PolygonStop']['points'] = self.polygon_stop_points(settings['stop_front_m'])
             if self.hardware:
                 ports = self.active_session_ports or (self.hardware_link or {}).get('sensor_ports', {})
-                local = nav_params['local_costmap']['local_costmap']['ros__parameters']
-                glob = nav_params['global_costmap']['global_costmap']['ros__parameters']
-                collision = nav_params['collision_monitor']['ros__parameters']
                 for layer in (local['obstacle_layer'], glob['obstacle_layer']):
                     if 'scan_left' in layer:
                         layer['scan_left']['topic'] = '/scan_left/self_filtered'
@@ -1663,10 +1676,21 @@ class Workflow:
             self.apply_drive_calibration()
 
     @staticmethod
-    def navigation_settings(settings, mapping=False, default_speed=0.50):
-        defaults = {'nav_speed_mps': default_speed}
+    def polygon_stop_points(front_m):
+        return f'[[{front_m:.2f}, 0.35], [{front_m:.2f}, -0.35], [-0.33, -0.35], [-0.33, 0.35]]'
+
+    @staticmethod
+    def navigation_settings(settings, mapping=False, default_speed=0.50, current=None):
+        cur = current or {}
+        defaults = {
+            'nav_speed_mps': float(cur.get('nav_speed_mps', default_speed)),
+            'stop_front_m': float(cur.get('stop_front_m', 0.88)),
+            'inflation_radius': float(cur.get('inflation_radius', 0.50)),
+            'min_obstacle_height': float(cur.get('min_obstacle_height', 0.08)),
+        }
         if mapping:
-            defaults.update(grid_min_obstacle_height=0.08, grid_max_obstacle_height=2.0)
+            grid_min = cur.get('grid_min_obstacle_height', defaults['min_obstacle_height'])
+            defaults.update(grid_min_obstacle_height=float(grid_min), grid_max_obstacle_height=float(cur.get('grid_max_obstacle_height', 2.0)))
         if not isinstance(settings, dict) or set(settings) - defaults.keys():
             raise ValueError('无效的导航或建图参数')
         values = {**defaults, **settings}
@@ -1675,21 +1699,62 @@ class Workflow:
                 raise ValueError(f'{key} 必须是有限数值')
             values[key] = float(value)
         if not 0.05 <= values['nav_speed_mps'] <= 1.6:
-            raise ValueError('巡航目标须在 0.05–1.60 m/s 之间')
-        if mapping and not 0 <= values['grid_min_obstacle_height'] < values['grid_max_obstacle_height']:
-            raise ValueError('投影高度应满足 0 ≤ 下限 < 上限')
+            raise ValueError('巡航速度须在 0.05–1.60 m/s 之间')
+        if not 0.80 <= values['stop_front_m'] <= 1.50:
+            raise ValueError('前向停障须在 0.80–1.50 m 之间')
+        if not 0.25 <= values['inflation_radius'] <= 1.20:
+            raise ValueError('膨胀半径须在 0.25–1.20 m 之间')
+        if not 0.02 <= values['min_obstacle_height'] <= 0.40:
+            raise ValueError('最小障碍高须在 0.02–0.40 m 之间')
+        if mapping:
+            if 'min_obstacle_height' in settings and 'grid_min_obstacle_height' not in settings:
+                values['grid_min_obstacle_height'] = values['min_obstacle_height']
+            if not 0 <= values['grid_min_obstacle_height'] < values['grid_max_obstacle_height']:
+                raise ValueError('投影高度应满足 0 ≤ 下限 < 上限')
         return values
 
-    def set_navigation_speed(self, speed):
-        parameter = Parameter('FollowPath.desired_linear_vel', value=speed).to_parameter_msg()
-        response = self.request_service('nav_speed', SetParameters.Request(parameters=[parameter]), 8.0)
-        if response is None or not response.results:
-            raise RuntimeError('Nav2 无参数服务响应')
-        if not response.results[0].successful:
-            raise RuntimeError(response.results[0].reason or 'Nav2 未接受巡航目标')
+    def _set_node_parameters(self, client_key, params, label):
+        msgs = [Parameter(name, value=val).to_parameter_msg() for name, val in params]
+        response = self.request_service(client_key, SetParameters.Request(parameters=msgs), 8.0)
+        if response is None or len(response.results) != len(msgs):
+            raise RuntimeError(f'{label} 无参数服务响应')
+        for result in response.results:
+            if not result.successful:
+                raise RuntimeError(result.reason or f'{label} 未接受参数更新')
+
+    def set_navigation_speed(self, settings):
+        if isinstance(settings, (int, float)):
+            settings = {'nav_speed_mps': float(settings)}
         with self.lock:
-            self.settings['nav_speed_mps'] = self.nav_speed = speed
-        self.emit('navigation_speed_changed', target_mps=speed)
+            prev = dict(self.settings)
+        controller_params = []
+        local_params = []
+        global_params = []
+        collision_params = []
+        if 'nav_speed_mps' in settings and settings['nav_speed_mps'] != prev.get('nav_speed_mps'):
+            controller_params.append(('FollowPath.vx_max', settings['nav_speed_mps']))
+        if 'stop_front_m' in settings and settings['stop_front_m'] != prev.get('stop_front_m'):
+            collision_params.append(('PolygonStop.points', self.polygon_stop_points(settings['stop_front_m'])))
+        if 'inflation_radius' in settings and settings['inflation_radius'] != prev.get('inflation_radius'):
+            local_params.append(('inflation_layer.inflation_radius', settings['inflation_radius']))
+            global_params.append(('inflation_layer.inflation_radius', settings['inflation_radius']))
+        if 'min_obstacle_height' in settings and settings['min_obstacle_height'] != prev.get('min_obstacle_height'):
+            local_params.append(('voxel_layer.lidar_3d.min_obstacle_height', settings['min_obstacle_height']))
+        if controller_params:
+            self._set_node_parameters('nav_speed', controller_params, 'MPPI 控制器')
+        if collision_params:
+            self._set_node_parameters('collision_monitor_params', collision_params, '停障监测')
+        if local_params:
+            self._set_node_parameters('local_costmap_params', local_params, '局部代价地图')
+        if global_params:
+            self._set_node_parameters('global_costmap_params', global_params, '全局代价地图')
+        with self.lock:
+            self.settings.update(settings)
+            self.nav_speed = self.settings.get('nav_speed_mps', self.nav_speed)
+            self.nav_stop_front = self.settings.get('stop_front_m', self.nav_stop_front)
+            self.nav_inflation_radius = self.settings.get('inflation_radius', self.nav_inflation_radius)
+            self.nav_min_obstacle_height = self.settings.get('min_obstacle_height', self.nav_min_obstacle_height)
+        self.emit('navigation_speed_changed', target_mps=self.nav_speed, settings=dict(self.settings))
 
     def start_imu_calibration(self):
         self.start_session_sensors('imu_calibration')
@@ -1859,8 +1924,15 @@ class Workflow:
         elif 'experiment' in payload:
             raise ValueError('experiment settings apply to calibration only')
         if action in ('start_mapping', 'start_navigation', 'handoff_navigation', 'set_navigation_speed'):
+            is_map = action == 'start_mapping' or (action == 'set_navigation_speed' and self.module == 'mapping')
+            base = self.settings or {
+                'nav_speed_mps': self.nav_speed,
+                'stop_front_m': self.nav_stop_front,
+                'inflation_radius': self.nav_inflation_radius,
+                'min_obstacle_height': self.nav_min_obstacle_height,
+            }
             payload = {**payload, 'settings': self.navigation_settings(
-                payload.get('settings', {}), action == 'start_mapping', self.nav_speed)}
+                payload.get('settings', {}), is_map, self.nav_speed, base)}
         elif 'settings' in payload:
             raise ValueError('巡航和地图参数适用于建图或导航')
         artifacts = self.artifacts()
@@ -1968,9 +2040,13 @@ class Workflow:
                 with self.lock:
                     self.session_open = True
                     if 'settings' in payload:
-                        self.nav_speed = payload['settings']['nav_speed_mps']
+                        s = payload['settings']
+                        self.nav_speed = s['nav_speed_mps']
+                        self.nav_stop_front = s['stop_front_m']
+                        self.nav_inflation_radius = s['inflation_radius']
+                        self.nav_min_obstacle_height = s['min_obstacle_height']
             elif action == 'set_navigation_speed':
-                self.set_navigation_speed(payload['settings']['nav_speed_mps'])
+                self.set_navigation_speed(payload['settings'])
             elif action == 'save_map':
                 self.save_map(payload.get('name', '').strip())
             else:

@@ -22,7 +22,7 @@
     <div class="health-strip">
       <div class="health-chip"><span id="env-dot" class="dot"></span><span id="env-text">未连接</span></div>
       <div class="health-div"></div>
-      <div class="health-chip"><span id="esp-dot" class="dot"></span><span>ESP32</span></div>
+      <div class="health-chip"><span id="esp-dot" class="dot"></span><span id="esp-status">ESP32</span></div>
       <div class="health-div"></div>
       <div class="health-chip"><span id="joy-dot" class="dot"></span><span id="joy-status">手柄</span></div>
     </div>
@@ -46,11 +46,11 @@
         </div>
         <form id="real-form" class="port-list">
           <div class="port-item">
-            <span class="port-name"><span class="dot ok"></span>C16</span>
+            <span class="port-name"><span id="c16-dot" class="dot"></span>C16</span>
             <span class="port-val mono">192.168.1.200</span>
           </div>
           <label class="port-item" for="imu">
-            <span class="port-name">H30 IMU</span>
+            <span class="port-name">H30</span>
             <select id="imu" required></select>
           </label>
           <label class="port-item" for="n10">
@@ -112,7 +112,7 @@
             <div class="mc-meta mono">NDT-SLAM</div>
             <div class="mc-toggles">
               <label class="mc-toggle"><input id="map-n10" type="checkbox" checked><span>N10</span></label>
-              <label class="mc-toggle"><input id="map-gnss" type="checkbox" checked><span>GNSS</span></label>
+              <label class="mc-toggle"><input id="map-gnss" type="checkbox" checked><span>G60</span></label>
             </div>
           </div>
           <div class="mc-foot">
@@ -126,10 +126,10 @@
               <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><polygon points="3 11 22 2 13 21 11 13 3 11"/></svg>
             </div>
             <div class="mc-title">自主导航</div>
-            <div class="mc-meta mono">Nav2</div>
+            <div class="mc-meta mono">Nav2 · MPPI</div>
             <div class="mc-toggles">
               <label class="mc-toggle"><input id="nav-n10" type="checkbox" checked><span>N10</span></label>
-              <label class="mc-toggle"><input id="nav-gnss" type="checkbox" checked><span>GNSS</span></label>
+              <label class="mc-toggle"><input id="nav-gnss" type="checkbox" checked><span>G60</span></label>
             </div>
           </div>
           <div class="mc-foot">

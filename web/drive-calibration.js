@@ -18,12 +18,6 @@ let previousMatrix = '';
 let selectedKey = '';
 let activeTab = 'cal';
 
-const joyStatus = {
-  disconnected: '无手柄',
-  released: '运控放行',
-  awaiting_start: 'Xbox',
-};
-
 const kindLabels = {
   forward: '直行',
   reverse: '倒车',
@@ -349,13 +343,9 @@ function updateDrive() {
   const isRaw = joyCal.mode === 'calibration_raw';
   const gearPct = Math.round((joyCal.gear_duty || 0.2) * 100);
 
-  // Topbar status pills
-  byId('joy-status').textContent = joyStatus[joy] ?? '手柄';
-  byId('joy-dot').className = 'dot ' + (joy === 'released' ? 'ok' : joy === 'awaiting_start' ? 'cyan' : '');
-
   const stagePill = byId('stage-pill');
   stagePill.textContent = !mapLocked ? '局部建图' : drive.applied ? '已应用' : '实车标定';
-  stagePill.className = 'tag-pill ' + (drive.applied ? 'green' : '');
+  stagePill.className = 'tag-pill ' + (!mapLocked ? '' : drive.applied ? 'green' : 'amber');
 
   // Stepper
   byId('step-map').textContent = mapLocked ? '✓ 局部建图' : '局部建图';

@@ -902,12 +902,12 @@ select option { background: var(--bg-dock); color: var(--text-primary); }
 }
 .auth-opt.active-joy,
 .auth-opt.active-joy:disabled {
-  background: var(--amber-soft);
-  color: #FDE68A;
+  background: var(--cyan-soft);
+  color: #BAE6FD;
   font-weight: 600;
   opacity: 1;
   cursor: default;
-  box-shadow: inset 0 0 0 1px rgba(245, 158, 11, 0.3);
+  box-shadow: inset 0 0 0 1px rgba(56, 189, 248, 0.34);
 }
 .auth-opt.active-nav,
 .auth-opt.active-nav:disabled {
@@ -968,6 +968,26 @@ select option { background: var(--bg-dock); color: var(--text-primary); }
   box-shadow: inset 0 0 0 1px rgba(56, 189, 248, 0.3);
 }
 
+.safety-card {
+  padding: 12px 14px;
+  border-radius: var(--r-md);
+  background: var(--bg-elevated);
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+.safety-item { display: flex; flex-direction: column; gap: 5px; }
+.safety-row {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  font-size: 12px;
+}
+.safety-row span { color: var(--text-secondary); }
+.safety-row strong { color: var(--text-primary); font-weight: 600; font-size: 12.5px; }
+.safety-sub { font-size: 10.5px; color: var(--text-muted); margin-left: 4px; font-weight: 400; }
+.safety-card .speed-slider { height: 5px; }
+
 .nav-stat-list {
   display: flex;
   flex-direction: column;
@@ -986,6 +1006,8 @@ select option { background: var(--bg-dock); color: var(--text-primary); }
 .nav-stat-row span { color: var(--text-secondary); }
 .nav-stat-row strong { color: var(--text-primary); font-weight: 500; }
 .nav-stat-row strong.ok { color: var(--emerald); }
+.nav-stat-row strong.cyan { color: var(--cyan); }
+.nav-stat-row strong.warn { color: var(--amber); }
 .nav-stat-row strong.err { color: var(--red); }
 
 .map-save-card {

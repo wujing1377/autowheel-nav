@@ -10,6 +10,10 @@ let pose;
 let ros;
 let requested = false;
 let speedLoaded = false;
+let safetyLoaded = false;
+let stopFrontM = 0.88;
+let inflationRadius = 0.50;
+let minObsHeight = 0.08;
 let center = [0, 0];
 let centeredOnce = false;
 let ppm = 32;
@@ -27,12 +31,6 @@ let collisionStop = false;
 let activeTab = 'nav';
 
 let goalPub, waypointsPub, initialPosePub, cancelNavPub, joyReleasePub, stopService;
-
-const joyStatus = {
-  disconnected: '无手柄',
-  released: 'Nav2',
-  awaiting_start: '手柄占用',
-};
 
 const healthLabels = {
   waiting: '等待定位',
@@ -94,6 +92,25 @@ function syncSpeedUi(val) {
   document.querySelectorAll('.preset-btn').forEach(btn => {
     btn.classList.toggle('active', Math.abs(Number(btn.dataset.speed) - v) < 0.01);
   });
+}
+
+function syncSafetyUi(settings = {}) {
+  if (settings.stop_front_m !== undefined) {
+    stopFrontM = Math.max(0.80, Math.min(1.50, Number(settings.stop_front_m) || 0.88));
+  }
+  if (settings.inflation_radius !== undefined) {
+    inflationRadius = Math.max(0.25, Math.min(1.20, Number(settings.inflation_radius) || 0.50));
+  }
+  if (settings.min_obstacle_height !== undefined) {
+    minObsHeight = Math.max(0.02, Math.min(0.40, Number(settings.min_obstacle_height) || 0.08));
+  }
+  byId('stop-front').value = stopFrontM.toFixed(2);
+  const netBuffer = Math.max(0, stopFrontM - 0.78);
+  byId('stop-front-val').innerHTML = `${stopFrontM.toFixed(2)} m<span class="safety-sub">+${netBuffer.toFixed(2)} m</span>`;
+  byId('inflation-radius').value = inflationRadius.toFixed(2);
+  byId('inflation-val').textContent = `${inflationRadius.toFixed(2)} m`;
+  byId('min-obs-height').value = minObsHeight.toFixed(2);
+  byId('min-obs-val').textContent = `${minObsHeight.toFixed(2)} m`;
 }
 
 function connect(port) {
@@ -223,8 +240,6 @@ function update(next) {
   // Control Authority Switch
   const joy = state.environment.joy_state;
   const joyActive = joy === 'awaiting_start';
-  byId('joy-status').textContent = joyStatus[joy] ?? '手柄';
-  byId('joy-dot').className = 'dot ' + (joyActive ? 'warn' : 'ok');
   byId('auth-joy').className = 'auth-opt ' + (joyActive ? 'active-joy' : '');
   byId('auth-nav').className = 'auth-opt ' + (!joyActive ? 'active-nav' : '');
   byId('auth-nav').disabled = !joyActive;
@@ -243,12 +258,11 @@ function update(next) {
 
   const trackEl = byId('tracking');
   trackEl.textContent = healthLabels[state.ndt_health] || state.ndt_health || '—';
-  trackEl.className = state.ndt_health === 'healthy' ? 'ok' : state.ndt_health === 'lost' ? 'err' : '';
+  trackEl.className = state.ndt_health === 'healthy' ? 'ok' : state.ndt_health === 'lost' ? 'err' : 'warn';
 
-  const isNav = state.module === 'navigation';
-  byId('nav-ready-div').hidden = !isNav;
-  byId('nav-ready-chip').hidden = !isNav;
-  byId('nav-ready').textContent = state.navigation_ready ? 'Nav2' : 'Nav2 启动中';
+  byId('nav-ready-div').hidden = false;
+  byId('nav-ready-chip').hidden = false;
+  byId('nav-ready').textContent = state.navigation_ready ? 'Nav2 就绪' : 'Nav2 启动中';
   byId('nav-ready-dot').className = 'dot ' + (state.navigation_ready ? 'ok' : 'warn');
   updateTelemetry(state);
 
@@ -256,11 +270,19 @@ function update(next) {
     syncSpeedUi(state.settings.nav_speed_mps);
     speedLoaded = true;
   }
+  if (!safetyLoaded && state.settings) {
+    syncSafetyUi(state.settings);
+    safetyLoaded = true;
+  }
 
   const locked = state.busy || requested;
+  const navControlsDisabled = locked || !state.navigation_ready;
   byId('finish').disabled = locked;
-  byId('nav-speed').disabled = locked || !state.navigation_ready;
-  document.querySelectorAll('.preset-btn').forEach(b => { b.disabled = locked || !state.navigation_ready; });
+  byId('nav-speed').disabled = navControlsDisabled;
+  byId('stop-front').disabled = navControlsDisabled;
+  byId('inflation-radius').disabled = navControlsDisabled;
+  byId('min-obs-height').disabled = navControlsDisabled;
+  document.querySelectorAll('.preset-btn').forEach(b => { b.disabled = navControlsDisabled; });
   byId('save-map').disabled = locked;
   byId('handoff-nav').hidden = !mapping || !state.saved;
   byId('handoff-nav').disabled = locked || !state.saved || !state.pose_fresh;
@@ -336,6 +358,43 @@ function drawWheelchair(x, y, px, py, yaw) {
   ctx.save();
   ctx.translate(x(px), y(py));
   ctx.rotate(-yaw);
+
+  if (byId('show-safety')?.checked !== false) {
+    // 1. Euclidean costmap inflation envelope around physical footprint [-0.28..0.78, -0.30..0.30]
+    const infR = Math.max(0.05, inflationRadius) * ppm;
+    ctx.save();
+    ctx.beginPath();
+    ctx.roundRect(
+      -0.28 * ppm - infR,
+      -0.30 * ppm - infR,
+      1.06 * ppm + 2 * infR,
+      0.60 * ppm + 2 * infR,
+      infR,
+    );
+    ctx.fillStyle = 'rgba(245, 158, 11, 0.045)';
+    ctx.fill();
+    ctx.strokeStyle = 'rgba(245, 158, 11, 0.65)';
+    ctx.lineWidth = 1.3;
+    ctx.setLineDash([5, 4]);
+    ctx.stroke();
+    ctx.restore();
+
+    // 2. CollisionMonitor PolygonStop hard-stop envelope [-0.33..stopFrontM, -0.35..0.35]
+    ctx.save();
+    ctx.fillStyle = collisionStop ? 'rgba(239, 68, 68, 0.24)' : 'rgba(239, 68, 68, 0.07)';
+    ctx.strokeStyle = collisionStop ? '#F87171' : 'rgba(239, 68, 68, 0.85)';
+    ctx.lineWidth = collisionStop ? 2.0 : 1.5;
+    if (!collisionStop) ctx.setLineDash([6, 4]);
+    const stopX = -0.33 * ppm;
+    const stopY = -0.35 * ppm;
+    const stopW = (stopFrontM + 0.33) * ppm;
+    const stopH = 0.70 * ppm;
+    ctx.fillRect(stopX, stopY, stopW, stopH);
+    ctx.strokeRect(stopX, stopY, stopW, stopH);
+    ctx.restore();
+  }
+
+  // 3. Physical wheelchair body footprint [-0.28..0.78, -0.30..0.30]
   ctx.fillStyle = '#0F172A';
   ctx.strokeStyle = '#34D399';
   ctx.lineWidth = 1.8;
@@ -509,6 +568,15 @@ byId('release-estop').onclick = () => {
   if (stopService) stopService.callService(new ROSLIB.ServiceRequest({ data: false }), () => {});
 };
 
+function currentNavSettings() {
+  return {
+    nav_speed_mps: Number(byId('nav-speed').value) || 0.50,
+    stop_front_m: Number(byId('stop-front').value) || 0.88,
+    inflation_radius: Number(byId('inflation-radius').value) || 0.50,
+    min_obstacle_height: Number(byId('min-obs-height').value) || 0.08,
+  };
+}
+
 byId('nav-speed').addEventListener('input', ev => syncSpeedUi(ev.target.value));
 byId('nav-speed').addEventListener('change', ev => {
   const v = Number(ev.target.value);
@@ -522,6 +590,18 @@ document.querySelectorAll('.preset-btn').forEach(btn => {
     submit('set_navigation_speed', { settings: { nav_speed_mps: v } });
   });
 });
+for (const [id, key] of [
+  ['stop-front', 'stop_front_m'],
+  ['inflation-radius', 'inflation_radius'],
+  ['min-obs-height', 'min_obstacle_height'],
+]) {
+  byId(id).addEventListener('input', ev => syncSafetyUi({ [key]: Number(ev.target.value) }));
+  byId(id).addEventListener('change', ev => {
+    const v = Number(ev.target.value);
+    syncSafetyUi({ [key]: v });
+    submit('set_navigation_speed', { settings: { [key]: v } });
+  });
+}
 
 byId('send-waypoints').onclick = () => {
   if (!waypointsPub || !waypoints.length) return;
@@ -538,7 +618,7 @@ byId('send-waypoints').onclick = () => {
 byId('undo-waypoint').onclick = () => { waypoints.pop(); updateWaypointUi(); };
 byId('clear-waypoints').onclick = () => { waypoints.length = 0; updateWaypointUi(); };
 byId('save-map').onclick = () => submit('save_map', { name: byId('map-name').value.trim() });
-byId('handoff-nav').onclick = () => submit('handoff_navigation', { settings: { nav_speed_mps: Number(byId('nav-speed').value) || 0.50 } });
+byId('handoff-nav').onclick = () => submit('handoff_navigation', { settings: currentNavSettings() });
 
 setInterval(fetchGridLayer, 1000);
 setInterval(fetchCostmapLayer, 600);

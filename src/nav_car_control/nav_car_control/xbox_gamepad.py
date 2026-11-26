@@ -425,6 +425,7 @@ class XboxGamepad(Node):
             max_speed = self.sprint_speed if self.buttons.get(self.sprint_button) else self.normal_speed
             if forward < 0.0:
                 max_speed *= self.reverse_ratio
+                yaw = -yaw
             forward_shaped = shape_curve(forward, self.linear_expo)
             yaw_shaped = shape_curve(yaw, self.turn_expo)
             linear_target = forward_shaped * max_speed * (1.0 - self.turn_slowdown * abs(yaw_shaped))

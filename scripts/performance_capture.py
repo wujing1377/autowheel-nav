@@ -435,7 +435,7 @@ def main():
         capture.start_websocket()
         capture.wait(capture.ws_connected.is_set, 40, 'websocket connection')
         reports.append(measure('08b_web_connected' + suffix, args.seconds))
-        capture.run(['ros2', 'param', 'set', '/controller_server', 'FollowPath.desired_linear_vel', '.7'])
+        capture.run(['ros2', 'param', 'set', '/controller_server', 'FollowPath.vx_max', '.7'])
         goal = NavigateToPose.Goal()
         goal.pose.header.frame_id = 'map'
         goal.pose.pose.position.x = 18.0

@@ -1,12 +1,31 @@
 import { byId } from './workbench.js';
 
 const baseStateMap = {
-  READY: { text: '底盘', level: 'online', detail: 'READY' },
-  RUNNING: { text: '底盘', level: 'online', detail: 'RUNNING' },
-  ESTOP_OPEN: { text: '急停断开', level: 'error', detail: 'ESTOP_OPEN' },
-  ESTOP_LATCHED: { text: '急停锁存', level: 'error', detail: 'ESTOP_LATCHED' },
-  DISCONNECTED: { text: '底盘离线', level: 'error', detail: 'OFFLINE' },
+  READY: { text: 'ESP32', level: 'ok', detail: '就绪' },
+  RUNNING: { text: 'ESP32', level: 'ok', detail: '运行中' },
+  ESTOP_OPEN: { text: '急停断开', level: 'error', detail: '急停断开' },
+  ESTOP_LATCHED: { text: '急停锁存', level: 'error', detail: '急停锁存' },
+  DISCONNECTED: { text: 'ESP32 离线', level: 'error', detail: '离线' },
 };
+
+export function joyStatusInfo(joy) {
+  if (joy === 'awaiting_start') return { text: '手柄接管', dot: 'cyan' };
+  if (joy === 'released') return { text: '已放行', dot: 'ok' };
+  if (joy === 'disconnected') return { text: '手柄离线', dot: 'error' };
+  return { text: '手柄', dot: '' };
+}
+
+export function baseStatusInfo(state) {
+  const base = state?.telemetry?.base || {};
+  const env = state?.environment || {};
+  const rawState = base.state || env.base_state || '';
+  const connected = base.connected ?? env.base_connected;
+  if (rawState === 'ESTOP_OPEN') return baseStateMap.ESTOP_OPEN;
+  if (rawState === 'ESTOP_LATCHED' || base.stop_latched) return baseStateMap.ESTOP_LATCHED;
+  if (connected === false || rawState === 'DISCONNECTED') return baseStateMap.DISCONNECTED;
+  if (baseStateMap[rawState]) return baseStateMap[rawState];
+  return { text: connected ? 'ESP32' : 'ESP32 等待', level: connected ? 'ok' : 'warn', detail: connected ? '就绪' : '等待' };
+}
 
 function fmtCount(n) {
   if (!Number.isFinite(n)) return '—';
@@ -54,7 +73,7 @@ function buildPanel(panel) {
         <span id="tel-ekf-sub" class="kpi-tile-sub mono">—</span>
       </div>
       <div class="kpi-tile">
-        <span class="kpi-tile-lbl">底盘</span>
+        <span class="kpi-tile-lbl">ESP32</span>
         <span id="tel-base" class="kpi-tile-val">—</span>
         <span id="tel-base-sub" class="kpi-tile-sub mono">—</span>
       </div>
@@ -212,7 +231,7 @@ export function updateTelemetry(state, ids = {}) {
   if (ndt.health === 'lost' || (execMs !== null && execMs >= 95) || (latMs !== null && latMs >= 160) || (ageMs !== null && ageMs > 1500)) {
     ndtLevel = 'error';
   } else if (execMs !== null && execMs < 55 && (latMs === null || latMs < 110)) {
-    ndtLevel = 'online';
+    ndtLevel = 'ok';
   }
 
   // 1. Topbar NDT pill + mobile NDT readout
@@ -226,34 +245,26 @@ export function updateTelemetry(state, ids = {}) {
   if (mDot) mDot.className = `dot m-inline ${ndtLevel}`;
   updateMiniSpark(history);
 
-  // 2. Topbar chassis chip
-  const rawState = base.state || env.base_state || '';
-  const connected = base.connected ?? env.base_connected;
-  let bInfo;
-  if (rawState === 'ESTOP_OPEN') bInfo = baseStateMap.ESTOP_OPEN;
-  else if (rawState === 'ESTOP_LATCHED' || base.stop_latched) bInfo = baseStateMap.ESTOP_LATCHED;
-  else if (connected === false || rawState === 'DISCONNECTED') bInfo = baseStateMap.DISCONNECTED;
-  else if (baseStateMap[rawState]) bInfo = baseStateMap[rawState];
-  else bInfo = { text: '底盘', level: connected ? 'online' : 'warn', detail: connected ? 'READY' : 'WAIT' };
-
+  // 2. Topbar ESP32 + Gamepad + Session Sensors (single source of truth)
+  const bInfo = baseStatusInfo(state);
   const baseText = byId(ids.baseTextId || 'base-status-text');
   if (baseText) baseText.textContent = bInfo.text;
   const baseDot = byId('base-status-dot');
   if (baseDot) baseDot.className = `dot ${bInfo.level}`;
 
-  const joy = env.joy_state;
+  const jInfo = joyStatusInfo(env.joy_state);
   const joyDot = byId('joy-dot');
   const joyStatusEl = byId('joy-status');
-  if (joyDot) joyDot.className = 'dot ' + (joy === 'released' ? 'ok' : joy === 'awaiting_start' ? 'cyan' : joy === 'disconnected' ? 'error' : '');
-  if (joyStatusEl) joyStatusEl.textContent = joy === 'awaiting_start' ? '手柄接管' : joy === 'released' ? '已放行' : joy === 'disconnected' ? '手柄离线' : '手柄';
+  if (joyDot) joyDot.className = `dot ${jInfo.dot}`;
+  if (joyStatusEl) joyStatusEl.textContent = jInfo.text;
 
   const activeSet = Array.isArray(state?.active_sensors) ? new Set(state.active_sensors) : null;
   const sensorDefs = [
     ['c16', 'C16'],
-    ['imu', 'IMU'],
+    ['imu', 'H30'],
     ['n10', '左 N10'],
     ['n10_right', '右 N10'],
-    ['gnss', 'GNSS'],
+    ['gnss', 'G60'],
   ];
   const topSensors = byId('topbar-sensors');
   if (topSensors) {
@@ -264,7 +275,7 @@ export function updateTelemetry(state, ids = {}) {
       if (!info && env.kind === 'hardware') continue;
       let dotCls = 'ok';
       if (info) {
-        if (info.online === true || (info.online === null && Number.isFinite(info.hz) && info.hz > 0)) dotCls = 'online';
+        if (info.online === true || (info.online === null && Number.isFinite(info.hz) && info.hz > 0)) dotCls = 'ok';
         else if (info.online === false) dotCls = (info.age_s === null && info.hz === null) ? 'warn' : 'error';
         else dotCls = 'warn';
       }
@@ -319,12 +330,12 @@ export function updateTelemetry(state, ids = {}) {
     byId('tel-ekf-sub').textContent = `拒帧 ${ndt.rejects ?? 0}`;
   }
 
-  // Base
+  // ESP32 KPI tile
   const baseEl = byId('tel-base');
   baseEl.textContent = bInfo.detail;
-  baseEl.className = 'kpi-tile-val ' + (bInfo.level === 'online' ? 'ok' : bInfo.level === 'error' ? 'err' : '');
+  baseEl.className = 'kpi-tile-val ' + (bInfo.level === 'ok' ? 'ok' : bInfo.level === 'error' ? 'err' : '');
   const trim = base.trim;
-  byId('tel-base-sub').textContent = trim?.queried ? `${trim.left_pm} / ${trim.right_pm}‰` : (env.kind === 'simulation' ? 'SIM' : '—');
+  byId('tel-base-sub').textContent = trim?.queried ? `${trim.left_pm} / ${trim.right_pm}‰` : (env.kind === 'simulation' ? '仿真' : '—');
 
   // Point Cloud
   byId('tel-map-stats').textContent = `${fmtCount(ndt.input_points)} → ${fmtCount(ndt.target_points)}`;
@@ -338,8 +349,8 @@ export function updateTelemetry(state, ids = {}) {
     if (!info) continue;
     let dotCls = '';
     if (info.online === true || (info.online === null && Number.isFinite(info.hz) && info.hz > 0)) dotCls = 'ok';
-    else if (info.online === false) dotCls = (info.age_s === null && info.hz === null) ? 'warn' : 'err';
-    const hz = Number.isFinite(info.hz) ? `${info.hz.toFixed(info.hz >= 20 ? 0 : 1)} Hz` : (info.online ? 'ON' : 'OFF');
+    else if (info.online === false) dotCls = (info.age_s === null && info.hz === null) ? 'warn' : 'error';
+    const hz = Number.isFinite(info.hz) ? `${info.hz.toFixed(info.hz >= 20 ? 0 : 1)} Hz` : (info.online ? '在线' : '离线');
     rows.push(`<div class="sensor-pill"><span class="sensor-name"><span class="dot ${dotCls}"></span>${label}</span><span class="sensor-hz mono">${hz}</span></div>`);
   }
   byId('tel-sensors').innerHTML = rows.join('') || '<div class="sensor-pill"><span class="sensor-name"><span class="dot ok"></span>SIM</span><span class="sensor-hz mono">—</span></div>';

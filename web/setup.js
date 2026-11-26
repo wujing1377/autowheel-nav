@@ -1,4 +1,5 @@
 import { act, byId, hardware, poll, showMessage } from './workbench.js';
+import { baseStatusInfo, joyStatusInfo } from './telemetry.js';
 
 const keys = ['imu', 'n10', 'n10_right', 'gnss'];
 let current;
@@ -94,12 +95,27 @@ function update(state) {
 
   byId('env-dot').className = 'dot ' + (connected ? 'ok' : state.action === 'start_environment' ? 'warn' : '');
   byId('env-text').textContent = connected ? '端口已连接' : state.action === 'start_environment' ? '连接中…' : '待连接端口';
-  byId('esp-dot').className = 'dot ' + (world.base_connected ? 'ok' : '');
-  const joy = world.joy_state;
+
+  const bInfo = baseStatusInfo(state);
+  byId('esp-dot').className = 'dot ' + (connected || world.base_connected ? bInfo.level : state.action === 'start_environment' ? 'warn' : '');
+  const espStatus = byId('esp-status');
+  if (espStatus) espStatus.textContent = (connected || world.base_connected) ? bInfo.text : 'ESP32';
+
+  const jInfo = joyStatusInfo(world.joy_state);
   const joyDot = byId('joy-dot');
   const joyText = byId('joy-status');
-  if (joyDot) joyDot.className = 'dot ' + (joy === 'released' ? 'ok' : joy === 'awaiting_start' ? 'cyan' : joy === 'disconnected' ? 'error' : '');
-  if (joyText) joyText.textContent = joy === 'awaiting_start' ? '手柄接管' : joy === 'released' ? '手柄就绪' : joy === 'disconnected' ? '手柄离线' : '手柄';
+  if (joyDot) joyDot.className = `dot ${jInfo.dot}`;
+  if (joyText) joyText.textContent = jInfo.text;
+
+  const c16Dot = byId('c16-dot');
+  if (c16Dot) {
+    const c16Info = state.telemetry?.sensors?.c16;
+    if (connected) {
+      c16Dot.className = 'dot ' + (c16Info?.online === true ? 'ok' : c16Info?.online === false ? 'error' : 'warn');
+    } else {
+      c16Dot.className = 'dot ' + (state.action === 'start_environment' ? 'warn' : '');
+    }
+  }
 
   const trim = state.telemetry?.base?.trim;
   byId('trim-preview').textContent = trim?.queried ? `L${trim.left_pm} / R${trim.right_pm}‰` : '—';
@@ -134,8 +150,8 @@ function update(state) {
 
   const calBadge = byId('drive-cal-badge');
   if (calBadge) {
-    calBadge.textContent = calibrations.length ? '已标定' : '未标定';
-    calBadge.className = 'tag-pill ' + (calibrations.length ? 'green' : '');
+    calBadge.textContent = calibrations.length ? '已标定' : '待标定';
+    calBadge.className = 'tag-pill ' + (calibrations.length ? 'green' : 'amber');
   }
 
   syncSelect(byId('calib-select'), calibrations, '需先标定', c => c.path, c => {
