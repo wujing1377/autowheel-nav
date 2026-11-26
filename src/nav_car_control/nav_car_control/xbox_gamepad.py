@@ -101,6 +101,7 @@ class XboxGamepad(Node):
         self.declare_parameter('raw_accel_rate', 0.60)
         self.declare_parameter('raw_spin_accel_rate', 0.40)
         self.declare_parameter('raw_decel_rate', 0.90)
+        self.declare_parameter('spin_duty_ratio', 0.25)
         self.declare_parameter('composite_inner_ratio', 0.50)
         self.declare_parameter('axis_x', 3)
         self.declare_parameter('axis_y', 1)
@@ -131,6 +132,7 @@ class XboxGamepad(Node):
         self.raw_accel_rate = float(self.get_parameter('raw_accel_rate').value)
         self.raw_spin_accel_rate = float(self.get_parameter('raw_spin_accel_rate').value)
         self.raw_decel_rate = float(self.get_parameter('raw_decel_rate').value)
+        self.spin_duty_ratio = float(self.get_parameter('spin_duty_ratio').value)
         self.composite_inner_ratio = float(self.get_parameter('composite_inner_ratio').value)
         self.axis_x = int(self.get_parameter('axis_x').value)
         self.axis_y = int(self.get_parameter('axis_y').value)
@@ -153,6 +155,8 @@ class XboxGamepad(Node):
             raise ValueError('linear_expo and turn_expo must be in [0, 1]')
         if not 0.0 <= self.turn_slowdown < 1.0 or not 0.0 <= self.speed_turn_damp < 1.0:
             raise ValueError('turn_slowdown and speed_turn_damp must be in [0, 1)')
+        if not 0.0 < self.spin_duty_ratio <= 1.0:
+            raise ValueError('spin_duty_ratio must be in (0, 1]')
         if not 0.0 <= self.composite_inner_ratio < 1.0:
             raise ValueError('composite_inner_ratio must be in [0, 1)')
         if min(self.accel_rate, self.reverse_accel_rate, self.turn_accel_rate, self.decel_rate,
@@ -350,7 +354,8 @@ class XboxGamepad(Node):
         if fwd != 0 and yaw == 0:
             return fwd * gear, fwd * gear
         if fwd == 0 and yaw != 0:
-            return -yaw * gear, yaw * gear
+            spin = gear * self.spin_duty_ratio
+            return -yaw * spin, yaw * spin
         # Composite rotation: outer wheel = +-gear, inner wheel = +-composite_inner_ratio * gear.
         inner = fwd * self.composite_inner_ratio * gear
         outer = fwd * gear

@@ -11,6 +11,7 @@ from collections import deque
 
 import rclpy
 from geometry_msgs.msg import PoseWithCovarianceStamped, Twist
+from nav_msgs.msg import Odometry
 from rclpy.node import Node
 from rclpy.qos import QoSProfile, ReliabilityPolicy, qos_profile_sensor_data
 from sensor_msgs.msg import Imu, LaserScan
@@ -221,8 +222,11 @@ class DriveCalibrator(Node):
         self.ndt_tp = 0.0
         self.motor_state = 'BRAKE'
         self.latest_lidar_pose = None
+        self.latest_ekf_pose = None
         self.create_subscription(PoseWithCovarianceStamped, '/ndt/pose_with_covariance',
                                  lambda msg: setattr(self, 'latest_lidar_pose', msg), qos)
+        self.create_subscription(Odometry, '/ekf/odom',
+                                 lambda msg: setattr(self, 'latest_ekf_pose', msg), qos)
 
         self.state = 'wait_tf'
         self.hint = '等待定位与障碍扫描…'
@@ -685,34 +689,116 @@ class DriveCalibrator(Node):
         response.message = self.hint
         return response
 
+    @staticmethod
+    def _fit_tanh_curve(points):
+        pts = sorted((float(u), max(0.0, float(y))) for u, y in points if u > 0.0)
+        if not pts:
+            return None, 0.025
+        if len(pts) < 3:
+            u0 = min(0.025, 0.5 * pts[0][0])
+            denom = sum((u - u0) ** 2 for u, _ in pts)
+            slope = (sum((u - u0) * y for u, y in pts) / denom) if denom > 1e-8 else 0.0
+            return (lambda u: round(max(0.0, slope * max(0.0, u - u0)), 4)), u0
+        max_u0 = min(0.045, 0.7 * pts[0][0])
+        u0_grid = [v for v in (0.015, 0.02, 0.025, 0.03, 0.035, 0.04) if v <= max_u0] or [max_u0]
+        k_grid = (0.3, 0.45, 0.6, 0.75, 0.9, 1.1, 1.35, 1.6, 2.0, 2.5, 3.2)
+
+        def eval_fit(u0, k):
+            phis = [math.tanh(k * max(0.0, u - u0)) for u, _ in pts]
+            denom = sum(p * p for p in phis)
+            if denom <= 1e-8:
+                return None
+            ymax = sum(p * y for p, (_, y) in zip(phis, pts)) / denom
+            if ymax <= 0.0:
+                return None
+            sse = sum((ymax * p - y) ** 2 for p, (_, y) in zip(phis, pts))
+            return sse, u0, k, ymax
+
+        best = min((res for u0 in u0_grid for k in k_grid if (res := eval_fit(u0, k)) is not None), default=None)
+        if best is None:
+            return (lambda _u: 0.0), 0.025
+        _, bu0, bk, bymax = best
+        for du0 in (-0.004, -0.002, 0.0, 0.002, 0.004):
+            u0 = clamp(bu0 + du0, 0.01, max_u0)
+            for mk in (0.88, 0.94, 1.0, 1.06, 1.12):
+                res = eval_fit(u0, bk * mk)
+                if res is not None and res[0] < best[0]:
+                    best = res
+        _, bu0, bk, bymax = best
+        return (lambda u: round(max(0.0, bymax * math.tanh(bk * max(0.0, u - bu0))), 4)), round(bu0, 4)
+
     def _manual_analyze(self):
         segs = self.manual_segments
         if not segs:
             self.manual_analysis = None
             return None
-        matched_straight = [
+
+        straight = [
             s for s in segs
             if s['kind'] in ('forward', 'reverse')
             and abs(abs(s['left_duty']) - abs(s['right_duty'])) < 0.025
-            and abs(s['left_duty']) >= 0.10
+            and abs(s['left_duty']) >= 0.08
         ]
-        matched_spin = [
+        all_spin = [
             s for s in segs
             if s['kind'] in ('spin_ccw', 'spin_cw')
             and abs(abs(s['left_duty']) - abs(s['right_duty'])) < 0.025
-            and abs(s['left_duty']) >= 0.10
         ]
-        matched_pool = matched_straight or matched_spin
+        clean_spin = [
+            s for s in all_spin
+            if abs(s['speed_mps']) <= max(0.25, 0.45 * 0.5 * self.wheel_track * abs(s['angular_speed_radps']))
+        ] or all_spin
+
+        # Paired averaging per gear (forward/reverse or ccw/cw) cancels uneven ground slope bias
+        gear_ratios = []
+        straight_bins = {}
+        for s in straight:
+            u = round(0.5 * (abs(s['target_left']) + abs(s['target_right'])), 3)
+            straight_bins.setdefault(u, {}).setdefault(s['kind'], []).append(s)
+        for u, dirs in sorted(straight_bins.items()):
+            dir_ratios = []
+            for kind_name in ('forward', 'reverse'):
+                runs = dirs.get(kind_name, [])
+                if not runs:
+                    continue
+                vl = sum(abs(r['left_speed_mps']) for r in runs) / len(runs)
+                vr = sum(abs(r['right_speed_mps']) for r in runs) / len(runs)
+                if vl > 1e-4 and vr > 1e-4:
+                    dir_ratios.append(vl / vr)
+            if dir_ratios:
+                gear_ratios.append(sum(dir_ratios) / len(dir_ratios))
+
+        spin_ratios = []
+        spin_bins = {}
+        for s in clean_spin:
+            uw = round(0.5 * (abs(s['target_left']) + abs(s['target_right'])), 3)
+            if uw >= 0.03:
+                spin_bins.setdefault(uw, {}).setdefault(s['kind'], []).append(s)
+        for uw, dirs in sorted(spin_bins.items()):
+            dir_ratios = []
+            for kind_name in ('spin_ccw', 'spin_cw'):
+                runs = dirs.get(kind_name, [])
+                if not runs:
+                    continue
+                vl = sum(abs(r['left_speed_mps']) for r in runs) / len(runs)
+                vr = sum(abs(r['right_speed_mps']) for r in runs) / len(runs)
+                if vl > 1e-4 and vr > 1e-4:
+                    dir_ratios.append(vl / vr)
+            if dir_ratios:
+                spin_ratios.append(sum(dir_ratios) / len(dir_ratios))
+
         ratio = 1.0
         method = 'insufficient'
-        if matched_pool:
-            sum_l = sum(abs(s['left_duty']) * abs(s['left_speed_mps']) for s in matched_pool)
-            sum_r = sum(abs(s['right_duty']) * abs(s['right_speed_mps']) for s in matched_pool)
-            if sum_r > 1e-4 and sum_l > 1e-4:
-                ratio = sum_l / sum_r
-                method = 'matched_straight' if matched_straight else 'matched_spin'
+        matched_count = 0
+        if gear_ratios:
+            ratio = sum(gear_ratios) / len(gear_ratios)
+            method = 'paired_straight'
+            matched_count = len(straight)
+        elif spin_ratios:
+            ratio = sum(spin_ratios) / len(spin_ratios)
+            method = 'paired_spin'
+            matched_count = len(clean_spin)
         else:
-            # Estimate L/R gain ratio from all available observations >= 0.15 duty (including composite turns)
             obs_l = [(max(abs(s['left_duty']) - 0.025, 0.01), abs(s['left_speed_mps']))
                      for s in segs if abs(s['left_duty']) >= 0.15]
             obs_r = [(max(abs(s['right_duty']) - 0.025, 0.01), abs(s['right_speed_mps']))
@@ -723,7 +809,7 @@ class DriveCalibrator(Node):
                 if k_l > 1e-4 and k_r > 1e-4:
                     ratio = k_l / k_r
                     method = 'joint_regression'
-        ratio = max(0.5, min(2.0, ratio))
+        ratio = clamp(ratio, 0.5, 2.0)
         if ratio >= 1.0:
             left_pm = max(500, min(1000, round(1000.0 / ratio)))
             right_pm = 1000
@@ -732,55 +818,91 @@ class DriveCalibrator(Node):
             right_pm = max(500, min(1000, round(1000.0 * ratio)))
         diff_pct = round((ratio - 1.0) * 100.0, 2)
 
-        # Build post-trim symmetric linear wheel speed curve
-        primary_segs = [
-            s for s in segs
-            if s['kind'] in (
-                'forward', 'reverse', 'composite',
-                'composite_fwd_left', 'composite_fwd_right', 'composite_rev_left', 'composite_rev_right',
-            )
-        ] or segs
-        bins = {}
-        for s in primary_segs:
-            for duty_key, speed_key, pm in (
-                ('target_left', 'left_speed_mps', left_pm),
-                ('target_right', 'right_speed_mps', right_pm),
-            ):
-                u = round(abs(s[duty_key]), 2)
-                if u < 0.05:
-                    continue
-                v_bal = max(0.0, abs(s[speed_key]) * (pm / 1000.0))
-                bins.setdefault(u, []).append(v_bal)
-        curve = [{'duty': 0.025, 'speed_mps': 0.0}] if bins else []
-        prev_v = 0.0
-        for u in sorted(bins):
-            v_mean = max(prev_v, sum(bins[u]) / len(bins[u]))
-            prev_v = v_mean
-            curve.append({'duty': u, 'speed_mps': round(v_mean, 4)})
+        # Pair-averaged pure straight points (fallback to composite wheel speeds only if no straight runs yet)
+        measured_linear = []
+        if straight_bins:
+            for u, dirs in sorted(straight_bins.items()):
+                dir_speeds = []
+                for kind_name in ('forward', 'reverse'):
+                    runs = dirs.get(kind_name, [])
+                    if runs:
+                        avg_v = sum(
+                            0.5 * (abs(r['left_speed_mps']) * (left_pm / 1000.0)
+                                   + abs(r['right_speed_mps']) * (right_pm / 1000.0))
+                            for r in runs
+                        ) / len(runs)
+                        dir_speeds.append(avg_v)
+                if dir_speeds:
+                    measured_linear.append({'duty': u, 'speed_mps': round(sum(dir_speeds) / len(dir_speeds), 4)})
+        else:
+            comp_bins = {}
+            for s in segs:
+                if s['kind'].startswith('composite'):
+                    for dk, sk, pm in (('target_left', 'left_speed_mps', left_pm), ('target_right', 'right_speed_mps', right_pm)):
+                        u = round(abs(s[dk]), 2)
+                        if u >= 0.05:
+                            comp_bins.setdefault(u, []).append(abs(s[sk]) * (pm / 1000.0))
+            for u in sorted(comp_bins):
+                measured_linear.append({'duty': u, 'speed_mps': round(sum(comp_bins[u]) / len(comp_bins[u]), 4)})
 
-        # Angular curve from spin segments, or estimated from linear curve
-        spin_bins = {}
-        for s in segs:
-            if s['kind'] in ('spin_ccw', 'spin_cw'):
-                u = round(abs(s['gear_duty']), 2)
-                spin_bins.setdefault(u, []).append(abs(s['angular_speed_radps']))
-        if spin_bins:
-            angular_curve = [{'duty': 0.025, 'angular_speed_radps': 0.0}]
-            prev_w = 0.0
-            for u in sorted(spin_bins):
-                w_mean = max(prev_w, sum(spin_bins[u]) / len(spin_bins[u]))
-                prev_w = w_mean
-                angular_curve.append({'duty': u, 'angular_speed_radps': round(w_mean, 4)})
+        lin_fn, lin_u0 = self._fit_tanh_curve([(p['duty'], p['speed_mps']) for p in measured_linear])
+        curve = []
+        if lin_fn is not None:
+            grid = sorted({lin_u0, 0.05, 0.10, 0.20, 0.30, 0.40, 0.50, 0.60, 0.70, 0.80, 0.90, 1.00})
+            prev_v = 0.0
+            for u in grid:
+                if u < lin_u0:
+                    continue
+                v = 0.0 if u <= lin_u0 else max(prev_v, lin_fn(u))
+                prev_v = v
+                curve.append({'duty': round(u, 3), 'speed_mps': round(v, 4)})
+
+        # Pair-averaged pure spin points indexed by actual per-wheel duty u_w
+        measured_angular = []
+        for uw, dirs in sorted(spin_bins.items()):
+            dir_w = []
+            for kind_name in ('spin_ccw', 'spin_cw'):
+                runs = dirs.get(kind_name, [])
+                if runs:
+                    dir_w.append(sum(abs(r['angular_speed_radps']) for r in runs) / len(runs))
+            if dir_w:
+                measured_angular.append({'duty': uw, 'angular_speed_radps': round(sum(dir_w) / len(dir_w), 4)})
+
+        angular_curve = []
+        rotation_source = None
+        if measured_angular and lin_fn is not None:
             rotation_source = 'measured'
+            # Use wheel speed model prior + spin efficiency eta_spin to complete 0..100% cleanly
+            ideal = [2.0 * max(0.01, lin_fn(p['duty'])) / self.wheel_track for p in measured_angular]
+            obs = [p['angular_speed_radps'] for p in measured_angular]
+            denom = sum(x * x for x in ideal)
+            eta = clamp((sum(x * y for x, y in zip(ideal, obs)) / denom) if denom > 1e-8 else 1.0, 0.55, 1.25)
+            ang_grid = sorted({lin_u0, 0.05, 0.10, 0.15, 0.20, 0.25, 0.40, 0.60, 0.80, 1.00})
+            prev_w = 0.0
+            for u in ang_grid:
+                if u < lin_u0:
+                    continue
+                w = 0.0 if u <= lin_u0 else max(prev_w, round(eta * 2.0 * lin_fn(u) / self.wheel_track, 4))
+                prev_w = w
+                angular_curve.append({'duty': round(u, 3), 'angular_speed_radps': w})
+        elif measured_angular:
+            rotation_source = 'measured'
+            ang_fn, ang_u0 = self._fit_tanh_curve([(p['duty'], p['angular_speed_radps']) for p in measured_angular])
+            if ang_fn is not None:
+                ang_grid = sorted({ang_u0, 0.05, 0.10, 0.15, 0.20, 0.25, 0.40, 0.60, 0.80, 1.00})
+                prev_w = 0.0
+                for u in ang_grid:
+                    if u < ang_u0:
+                        continue
+                    w = 0.0 if u <= ang_u0 else max(prev_w, ang_fn(u))
+                    prev_w = w
+                    angular_curve.append({'duty': round(u, 3), 'angular_speed_radps': w})
         elif len(curve) > 1:
             angular_curve = [
                 {'duty': row['duty'], 'angular_speed_radps': round(2.0 * row['speed_mps'] / self.wheel_track, 4)}
                 for row in curve
             ]
             rotation_source = 'estimated'
-        else:
-            angular_curve = []
-            rotation_source = None
 
         self.manual_analysis = {
             'left_trim_pm': int(left_pm),
@@ -788,9 +910,11 @@ class DriveCalibrator(Node):
             'ratio_left_over_right': round(ratio, 4),
             'diff_pct': diff_pct,
             'trim_method': method,
-            'matched_count': len(matched_pool),
+            'matched_count': matched_count,
             'segment_count': len(segs),
             'rotation_source': rotation_source,
+            'measured_linear': measured_linear,
+            'measured_angular': measured_angular,
             'curve': curve,
             'angular_curve': angular_curve,
         }
@@ -835,15 +959,15 @@ class DriveCalibrator(Node):
         tgt = seg['target']
         plateau = [
             row for row in seg['trace']
-            if row['time_s'] >= 0.25
+            if row['time_s'] >= 0.20
             and not any(row['brakes'])
             and all(v is not None for v in row['actual_duty'])
             and abs(row['actual_duty'][0] - tgt[0]) <= 0.025
             and abs(row['actual_duty'][1] - tgt[1]) <= 0.025
         ]
-        if len(plateau) < 6 or (plateau[-1]['time_s'] - plateau[0]['time_s']) < 0.55:
+        if len(plateau) < 4 or (plateau[-1]['time_s'] - plateau[0]['time_s']) < 0.35:
             dur = (plateau[-1]['time_s'] - plateau[0]['time_s']) if len(plateau) >= 2 else 0.0
-            self.hint = f'平直稳态段不足 0.6s（实测 {dur:.2f}s），请推久一点再松手'
+            self.hint = f'平直稳态段不足 0.35s（实测 {dur:.2f}s），请推久一点再松手'
             return
         vx = trend([(r['time_s'], r['distance_m']) for r in plateau])
         wz = trend([(r['time_s'], r['angle_rad']) for r in plateau])
@@ -1083,7 +1207,7 @@ class DriveCalibrator(Node):
         self.state_pub.publish(state_msg)
 
     def _on_imu(self, msg):
-        if self.workbench_phase and self.state in ('done', 'wait_tf', 'warmup', 'await_a', 'releasing_joy', 'cooldown'):
+        if self.workbench_phase and self.workbench_phase != 'manual' and self.state in ('done', 'wait_tf', 'warmup', 'await_a', 'releasing_joy', 'cooldown'):
             self.imu_wz = msg.angular_velocity.z if math.isfinite(msg.angular_velocity.z) else 0.0
             return
         accel = self.imu_accel_sign * msg.linear_acceleration.x
@@ -1786,7 +1910,7 @@ class DriveCalibrator(Node):
             if not self._check_drive_safety(now_ns):
                 return
 
-        measurement = self.latest_lidar_pose
+        measurement = (self.latest_ekf_pose or self.latest_lidar_pose) if self.workbench_phase == 'manual' else self.latest_lidar_pose
         if measurement is None or measurement.header.frame_id != 'map':
             return
         stamp_ns = measurement.header.stamp.sec * 1000000000 + measurement.header.stamp.nanosec

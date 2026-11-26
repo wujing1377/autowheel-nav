@@ -166,13 +166,44 @@ function showSegments(segments) {
   byId('segment-table').replaceChildren(table);
 }
 
+function renderFitPlot(linearRows, angularRows, linearMeasured, angularMeasured) {
+  const svg = byId('cal-fit-svg');
+  if (!svg) return;
+  if (!linearRows.length && !angularRows.length) {
+    svg.innerHTML = '<text x="180" y="74" text-anchor="middle" fill="#64748B" font-size="11">采集至少 1 段后自动生成拟合曲线</text>';
+    return;
+  }
+  const W = 360, H = 144, padL = 32, padR = 32, padT = 10, padB = 22;
+  const cw = W - padL - padR, ch = H - padT - padB;
+  const maxV = Math.max(1.0, ...linearRows.map(p => Math.abs(p.speed_mps || 0)), ...linearMeasured.map(p => Math.abs(p.speed_mps || 0)));
+  const maxW = Math.max(2.0, ...angularRows.map(p => Math.abs(p.angular_speed_radps || 0)), ...angularMeasured.map(p => Math.abs(p.angular_speed_radps || 0)));
+  const px = u => padL + u * cw;
+  const pyV = v => padT + ch - (v / maxV) * ch;
+  const pyW = w => padT + ch - (w / maxW) * ch;
+  const pathOf = (pts, getY) => pts.map((p, i) => `${i ? 'L' : 'M'}${px(p.duty).toFixed(1)},${getY(p).toFixed(1)}`).join('');
+  const grid = [0, 0.25, 0.5, 0.75, 1].map(u => `<line x1="${px(u).toFixed(1)}" y1="${padT}" x2="${px(u).toFixed(1)}" y2="${padT + ch}" stroke="rgba(255,255,255,0.06)"/>`).join('')
+    + [0, 0.5, 1].map(f => `<line x1="${padL}" y1="${(padT + ch * (1 - f)).toFixed(1)}" x2="${W - padR}" y2="${(padT + ch * (1 - f)).toFixed(1)}" stroke="rgba(255,255,255,0.06)"/>`).join('');
+  const xLabels = [0, 0.25, 0.5, 0.75, 1].map(u => `<text x="${px(u).toFixed(1)}" y="${H - 6}" text-anchor="middle" fill="#64748B" font-size="9">${Math.round(u * 100)}%</text>`).join('');
+  const yLabels = `<text x="${padL - 4}" y="${padT + 8}" text-anchor="end" fill="#38BDF8" font-size="9">${maxV.toFixed(1)}</text>`
+    + `<text x="${padL - 4}" y="${padT + ch}" text-anchor="end" fill="#64748B" font-size="9">0</text>`
+    + `<text x="${W - padR + 4}" y="${padT + 8}" text-anchor="start" fill="#A78BFA" font-size="9">${maxW.toFixed(1)}</text>`;
+  const linPath = linearRows.length ? `<path d="${pathOf(linearRows, p => pyV(p.speed_mps))}" fill="none" stroke="#38BDF8" stroke-width="2" stroke-linecap="round"/>` : '';
+  const angPath = angularRows.length ? `<path d="${pathOf(angularRows, p => pyW(p.angular_speed_radps))}" fill="none" stroke="#A78BFA" stroke-width="1.8" stroke-dasharray="4 3" stroke-linecap="round"/>` : '';
+  const linDots = linearMeasured.map(p => `<circle cx="${px(p.duty).toFixed(1)}" cy="${pyV(p.speed_mps).toFixed(1)}" r="3.4" fill="#0F172A" stroke="#38BDF8" stroke-width="1.8"/>`).join('');
+  const angDots = angularMeasured.map(p => `<circle cx="${px(p.duty).toFixed(1)}" cy="${pyW(p.angular_speed_radps).toFixed(1)}" r="3.4" fill="#0F172A" stroke="#A78BFA" stroke-width="1.8"/>`).join('');
+  svg.innerHTML = grid + xLabels + yLabels + linPath + angPath + linDots + angDots;
+}
+
 function showCurves(drive) {
   const linearRows = (drive.linear_curve || []).filter(row => row.duty > 0);
   const angularRows = (drive.angular_curve || []).filter(row => row.duty > 0);
+  const linearMeasured = drive.linear_measured || drive.analysis?.measured_linear || [];
+  const angularMeasured = drive.angular_measured || drive.analysis?.measured_angular || [];
   const analysis = drive.analysis || {};
-  const signature = JSON.stringify([linearRows, angularRows, analysis]);
+  const signature = JSON.stringify([linearRows, angularRows, linearMeasured, angularMeasured, analysis]);
   if (signature === previousCurves) return;
   previousCurves = signature;
+  renderFitPlot(drive.linear_curve || [], drive.angular_curve || [], linearMeasured, angularMeasured);
   const nodes = [];
   const sections = [
     ['直线曲线 · m/s', linearRows, 'speed_mps'],

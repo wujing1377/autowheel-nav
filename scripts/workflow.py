@@ -1547,6 +1547,8 @@ class Workflow:
             'has_measured': has_measured,
             'linear_curve': curve,
             'angular_curve': angular_curve,
+            'linear_measured': analysis.get('measured_linear') or [],
+            'angular_measured': analysis.get('measured_angular') or [],
             'segments': segments,
             'analysis': analysis,
             'trim': dict(self.trim_state),
@@ -1586,10 +1588,11 @@ class Workflow:
 
         output = self.path(self.session) / 'drive.json'
         active = self.root / 'calibration/real_drive.json'
-        write_json(output, result)
+        compact_result = {k: v for k, v in result.items() if k != 'segments'}
+        write_json(output, compact_result)
         active.parent.mkdir(parents=True, exist_ok=True)
         pending = active.with_name('real_drive.pending.json')
-        write_json(pending, result)
+        write_json(pending, compact_result)
         response = self.request_service('motor_params', SetParameters.Request(parameters=[
             Parameter('left_trim_pm', value=left_pm).to_parameter_msg(),
             Parameter('right_trim_pm', value=right_pm).to_parameter_msg(),

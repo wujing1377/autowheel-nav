@@ -205,6 +205,16 @@
 
         <!-- TAB 2: CURVES & SEGMENTS -->
         <section id="pane-curves" class="insp-pane" hidden>
+          <div class="calib-curve-box">
+            <div class="calib-curve-head">
+              <span>拟合曲线（○ 实测 · ━ 补全）</span>
+              <span class="calib-curve-legend">
+                <span style="color:#38BDF8">━ v (m/s)</span>
+                <span style="color:#A78BFA">┅ ω (rad/s)</span>
+              </span>
+            </div>
+            <svg id="cal-fit-svg" viewBox="0 0 360 144" style="width:100%;height:144px;display:block"></svg>
+          </div>
           <div id="curve-tables"></div>
           <div id="segment-table"></div>
         </section>
