@@ -1,64 +1,66 @@
 {
   "version": 3,
-  "model": "affine deadzone initial curve (v = 1.65 * (u - 0.025), w = 6.40 * (u - 0.025)) with ESP32 NVS L/R trim",
+  "model": "deadzone tanh saturation initial curve (v = 2.0 * tanh(0.9 * (u - 0.03)), w = 3.2 * tanh(2.0 * (u - 0.03))) with ESP32 NVS L/R trim",
   "wheel_track_m": 0.51,
   "linear_direction": "forward_mirrored_reverse",
   "rotation_source": "measured",
-  "affine_parameters": {
-    "deadzone_duty": 0.025,
-    "linear_slope_mps_per_duty": 1.65,
-    "angular_slope_radps_per_duty": 6.4
+  "tanh_parameters": {
+    "deadzone_duty": 0.03,
+    "linear_vmax_mps": 2.0,
+    "linear_gain": 0.9,
+    "angular_wmax_radps": 3.2,
+    "angular_gain": 2.0
   },
   "curve": [
     {
-      "duty": 0.025,
+      "duty": 0.03,
       "speed_mps": 0.0
     },
     {
       "duty": 0.2,
-      "speed_mps": 0.2888
+      "speed_mps": 0.3036
     },
     {
       "duty": 0.4,
-      "speed_mps": 0.6188
+      "speed_mps": 0.6423
     },
     {
       "duty": 0.6,
-      "speed_mps": 0.9488
+      "speed_mps": 0.945
     },
     {
       "duty": 0.8,
-      "speed_mps": 1.2788
+      "speed_mps": 1.1997
     },
     {
       "duty": 1.0,
-      "speed_mps": 1.6088
+      "speed_mps": 1.4063
     }
   ],
   "angular_curve": [
     {
-      "duty": 0.025,
+      "duty": 0.03,
       "angular_speed_radps": 0.0
     },
     {
       "duty": 0.2,
-      "angular_speed_radps": 1.12
+      "angular_speed_radps": 1.0476
     },
     {
       "duty": 0.4,
-      "angular_speed_radps": 2.4
+      "angular_speed_radps": 2.0128
     },
     {
       "duty": 0.6,
-      "angular_speed_radps": 3.68
+      "angular_speed_radps": 2.6058
     },
     {
       "duty": 0.8,
-      "angular_speed_radps": 4.96
+      "angular_speed_radps": 2.9189
     },
     {
       "duty": 1.0,
-      "angular_speed_radps": 6.24
+      "angular_speed_radps": 3.0713
     }
   ]
 }
