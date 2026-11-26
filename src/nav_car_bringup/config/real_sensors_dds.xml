@@ -2,12 +2,6 @@
 <profiles xmlns="http://www.eprosima.com/XMLSchemas/fastRTPS_Profiles">
   <transport_descriptors>
     <transport_descriptor>
-      <transport_id>real_sensors_shm</transport_id>
-      <type>SHM</type>
-      <segment_size>67108864</segment_size>
-      <port_queue_capacity>1024</port_queue_capacity>
-    </transport_descriptor>
-    <transport_descriptor>
       <transport_id>real_sensors_udp</transport_id>
       <type>UDPv4</type>
       <sendBufferSize>16777216</sendBufferSize>
@@ -17,7 +11,6 @@
   <participant profile_name="real_sensors" is_default_profile="true">
     <rtps>
       <userTransports>
-        <transport_id>real_sensors_shm</transport_id>
         <transport_id>real_sensors_udp</transport_id>
       </userTransports>
       <useBuiltinTransports>false</useBuiltinTransports>

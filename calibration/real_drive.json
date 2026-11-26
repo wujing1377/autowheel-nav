@@ -1,40 +1,57 @@
 {
   "version": 3,
-  "model": "deadzone tanh saturation initial curve (v = 2.0 * tanh(0.9 * (u - 0.03)), w = 3.2 * tanh(2.0 * (u - 0.03))) with ESP32 NVS L/R trim",
+  "model": "factory curve rounded from real wheelchair measurement with deadzone tanh fit",
   "wheel_track_m": 0.51,
   "linear_direction": "forward_mirrored_reverse",
   "rotation_source": "measured",
-  "tanh_parameters": {
-    "deadzone_duty": 0.03,
-    "linear_vmax_mps": 2.0,
-    "linear_gain": 0.9,
-    "angular_wmax_radps": 3.2,
-    "angular_gain": 2.0
-  },
   "curve": [
     {
       "duty": 0.03,
       "speed_mps": 0.0
     },
     {
+      "duty": 0.05,
+      "speed_mps": 0.04
+    },
+    {
+      "duty": 0.1,
+      "speed_mps": 0.15
+    },
+    {
       "duty": 0.2,
-      "speed_mps": 0.3036
+      "speed_mps": 0.37
+    },
+    {
+      "duty": 0.3,
+      "speed_mps": 0.58
     },
     {
       "duty": 0.4,
-      "speed_mps": 0.6423
+      "speed_mps": 0.8
+    },
+    {
+      "duty": 0.5,
+      "speed_mps": 1.0
     },
     {
       "duty": 0.6,
-      "speed_mps": 0.945
+      "speed_mps": 1.2
+    },
+    {
+      "duty": 0.7,
+      "speed_mps": 1.39
     },
     {
       "duty": 0.8,
-      "speed_mps": 1.1997
+      "speed_mps": 1.57
+    },
+    {
+      "duty": 0.9,
+      "speed_mps": 1.74
     },
     {
       "duty": 1.0,
-      "speed_mps": 1.4063
+      "speed_mps": 1.91
     }
   ],
   "angular_curve": [
@@ -43,24 +60,40 @@
       "angular_speed_radps": 0.0
     },
     {
+      "duty": 0.05,
+      "angular_speed_radps": 0.17
+    },
+    {
+      "duty": 0.1,
+      "angular_speed_radps": 0.58
+    },
+    {
+      "duty": 0.15,
+      "angular_speed_radps": 0.99
+    },
+    {
       "duty": 0.2,
-      "angular_speed_radps": 1.0476
+      "angular_speed_radps": 1.4
+    },
+    {
+      "duty": 0.25,
+      "angular_speed_radps": 1.81
     },
     {
       "duty": 0.4,
-      "angular_speed_radps": 2.0128
+      "angular_speed_radps": 3.01
     },
     {
       "duty": 0.6,
-      "angular_speed_radps": 2.6058
+      "angular_speed_radps": 4.54
     },
     {
       "duty": 0.8,
-      "angular_speed_radps": 2.9189
+      "angular_speed_radps": 5.95
     },
     {
       "duty": 1.0,
-      "angular_speed_radps": 3.0713
+      "angular_speed_radps": 7.22
     }
   ]
 }

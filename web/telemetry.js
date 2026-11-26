@@ -265,7 +265,7 @@ export function updateTelemetry(state, ids = {}) {
       let dotCls = 'ok';
       if (info) {
         if (info.online === true || (info.online === null && Number.isFinite(info.hz) && info.hz > 0)) dotCls = 'online';
-        else if (info.online === false) dotCls = 'error';
+        else if (info.online === false) dotCls = (info.age_s === null && info.hz === null) ? 'warn' : 'error';
         else dotCls = 'warn';
       }
       chips.push(`<div class="health-div"></div><div class="health-chip"><span class="dot ${dotCls}"></span><span>${label}</span></div>`);
@@ -338,7 +338,7 @@ export function updateTelemetry(state, ids = {}) {
     if (!info) continue;
     let dotCls = '';
     if (info.online === true || (info.online === null && Number.isFinite(info.hz) && info.hz > 0)) dotCls = 'ok';
-    else if (info.online === false) dotCls = 'err';
+    else if (info.online === false) dotCls = (info.age_s === null && info.hz === null) ? 'warn' : 'err';
     const hz = Number.isFinite(info.hz) ? `${info.hz.toFixed(info.hz >= 20 ? 0 : 1)} Hz` : (info.online ? 'ON' : 'OFF');
     rows.push(`<div class="sensor-pill"><span class="sensor-name"><span class="dot ${dotCls}"></span>${label}</span><span class="sensor-hz mono">${hz}</span></div>`);
   }

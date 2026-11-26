@@ -787,6 +787,7 @@ class Workflow:
             self.emit('stage_stopping')
         except Exception as error:
             results.append({'component': 'task brake', 'error': str(error)})
+        stop_targets = []
         if stop_sensors and self.hardware and (self.hardware_link or {}).get('source') == 'sensors':
             try:
                 sensors = self.world_processes.get('sensors')
@@ -795,21 +796,31 @@ class Workflow:
             except Exception as error:
                 results.append({'component': 'sensors disable', 'error': str(error)})
             for key in ('sensors', 'h30'):
-                proc = self.world_processes.get(key)
+                proc = self.world_processes.pop(key, None)
                 if proc is not None:
-                    try:
-                        results.append({'component': key, **proc.stop(grace=10.0)})
-                        del self.world_processes[key]
-                    except Exception as error:
-                        results.append({'component': key, 'error': str(error)})
-        remaining = []
+                    stop_targets.append((key, proc, 5.0))
         for name, process in reversed(self.processes):
-            try:
-                result = process.stop(grace=30.0 if name == 'bag' else 15.0)
-                results.append({'component': name, **result})
-            except Exception as error:
-                remaining.append((name, process))
-                results.append({'component': name, 'error': str(error)})
+            stop_targets.append((name, process, 8.0 if name == 'bag' else 5.0))
+
+        remaining = []
+        if stop_targets:
+            stop_lock = threading.Lock()
+            def _stop_one(target):
+                comp, proc, grace = target
+                try:
+                    info = proc.stop(grace=grace)
+                    with stop_lock:
+                        results.append({'component': comp, **info})
+                except Exception as error:
+                    with stop_lock:
+                        if comp not in ('sensors', 'h30'):
+                            remaining.append((comp, proc))
+                        results.append({'component': comp, 'error': str(error)})
+            threads = [threading.Thread(target=_stop_one, args=(t,), daemon=True) for t in stop_targets]
+            for th in threads:
+                th.start()
+            for th in threads:
+                th.join()
         self.processes = list(reversed(remaining))
         with self.lock:
             self.cleanup = results
@@ -1007,10 +1018,10 @@ class Workflow:
                 pub.publish(Int8(data=0))
         if not self.sensor_online('c16'):
             return
-        if not self.request_service('c16_laser', lslidar_control.Request(laser_control=0), 5.0).result:
+        if not self.request_service('c16_laser', lslidar_control.Request(laser_control=0), 2.0).result:
             raise RuntimeError('C16 关闭激光失败')
-        time.sleep(2.0)
-        if not self.request_service('c16_motor', motor_control.Request(motor_control=0), 5.0).result:
+        time.sleep(0.6)
+        if not self.request_service('c16_motor', motor_control.Request(motor_control=0), 2.0).result:
             raise RuntimeError('C16 停转电机失败')
 
     def wake_c16(self):
