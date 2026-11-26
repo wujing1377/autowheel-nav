@@ -197,6 +197,14 @@ body.session-page {
   color: var(--text-primary);
   word-break: break-all;
 }
+.mobile-qr {
+  margin-top: 4px;
+  padding: 6px;
+  border-radius: 8px;
+  background: #fff;
+  align-self: center;
+  line-height: 0;
+}
 
 /* =========================================================
    BUTTONS & FORM CONTROLS

@@ -761,7 +761,6 @@ class Workflow:
                 self.cal_arm_pub.publish(Bool(data=False))
                 if self.drive_running() and self.clients['drive_abort'].service_is_ready():
                     self.service('drive_abort', timeout=3.0)
-                    time.sleep(1.)
             if not self.hand_push and not imu_session and not drive_session:
                 self.pwm.publish(Twist())
                 self.push.publish(Twist())

@@ -445,13 +445,7 @@ function drawWheelchair(x, y, px, py, yaw) {
   ctx.restore();
 }
 
-let lastDraw = 0;
 function draw(now) {
-  if (!drag && now - lastDraw < 45) {
-    requestAnimationFrame(draw);
-    return;
-  }
-  lastDraw = now;
   const { clientWidth: width, clientHeight: height } = canvas;
   if (width && height) {
     const dpr = window.devicePixelRatio || 1;

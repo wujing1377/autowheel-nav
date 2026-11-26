@@ -65,11 +65,20 @@ function update(state) {
   const maps = (state.artifacts?.maps || []).filter(m => m.environment === world.kind);
 
   byId('env-dot').className = 'dot ' + (connected ? 'ok' : state.action === 'start_environment' ? 'warn' : '');
-  byId('env-text').textContent = connected ? '端口已配置' : state.action === 'start_environment' ? '保存中…' : '待配置端口';
+  byId('env-text').textContent = connected ? '端口已连接' : state.action === 'start_environment' ? '连接中…' : '待连接端口';
   byId('esp-dot').className = 'dot ' + (world.base_connected ? 'ok' : '');
 
   const trim = state.telemetry?.base?.trim;
   byId('trim-preview').textContent = trim?.queried ? `L${trim.left_pm} / R${trim.right_pm}‰` : '—';
+  const imuOv = byId('imu-cal-overview');
+  if (imuOv) imuOv.textContent = state.imu_calibration?.ready ? '已校准' : '待校准';
+  const driveOv = byId('drive-cal-overview');
+  if (driveOv) {
+    const custom = calibrations.filter(c => c.path !== 'calibration/real_drive.json').length;
+    driveOv.textContent = custom ? `已标定 ${custom} 组` : calibrations.length ? '默认曲线' : '未标定';
+  }
+  const mapOv = byId('map-cal-overview');
+  if (mapOv) mapOv.textContent = maps.length ? `${maps.length} 张` : '暂无';
 
   const calBadge = byId('drive-cal-badge');
   if (calBadge) {
@@ -104,22 +113,22 @@ function update(state) {
   byId('enter-mapping').disabled = !connected || !world.ready || !calibrations.length || state.busy || requested;
   byId('map-select').disabled = !connected || !maps.length || state.busy || requested;
   byId('enter-navigation').disabled = !connected || !world.ready || !maps.length || state.busy || requested;
-  byId('disconnect').hidden = !connected;
-  byId('disconnect').disabled = state.busy || requested;
 
-  for (const id of [...keys, 'gnss-enabled', 'connect', 'refresh-ports']) {
+  for (const id of [...keys, 'refresh-ports']) {
     byId(id).disabled = locked;
   }
   if (!portsLoaded && !state.busy) {
-    if (connected) setGnss(Boolean(world.hardware?.sensor_ports?.gnss));
     loadPorts();
   }
   const connect = byId('connect');
-  connect.textContent = connected ? '已保存（待启动会话）'
-    : state.action === 'start_environment' ? '保存中…' : '保存端口配置';
+  connect.disabled = state.busy || requested;
+  connect.className = (connected ? 'btn-secondary' : 'btn-primary') + ' btn-lg';
+  connect.textContent = connected
+    ? (state.action === 'stop_environment' ? '断开中…' : '断开端口')
+    : (state.action === 'start_environment' ? '连接中…' : '连接端口');
   const ACTION_LABELS = {
-    start_environment: '正在保存端口配置…',
-    stop_environment: '正在断开配置…',
+    start_environment: '正在连接端口…',
+    stop_environment: '正在断开端口…',
     start_imu_calibration: '正在启动 H30 IMU 与标定会话…',
     start_drive_calibration: '正在启动 C16 / IMU 与标定会话…',
     start_mapping: '正在启动传感器与建图会话…',
@@ -145,17 +154,15 @@ async function submit(action, options) {
   }
 }
 
-function setGnss(enabled) {
-  byId('gnss-enabled').checked = enabled;
-  byId('gnss-port').hidden = !enabled;
-  byId('gnss').required = enabled;
-}
-byId('gnss-enabled').addEventListener('change', event => setGnss(event.target.checked));
 byId('refresh-ports').onclick = loadPorts;
 byId('real-form').onsubmit = event => {
   event.preventDefault();
+  if (current?.environment?.status === 'running') {
+    submit('stop_environment');
+    return;
+  }
   const sensor_ports = Object.fromEntries(keys
-    .filter(key => (key !== 'gnss' || byId('gnss-enabled').checked) && byId(key).value)
+    .filter(key => byId(key).value)
     .map(key => [key, byId(key).value]));
   submit('start_environment', { hardware: { source: 'sensors', sensor_ports } });
 };
@@ -175,5 +182,4 @@ byId('enter-navigation').onclick = () => submit('start_navigation', {
     gnss: Boolean(byId('nav-gnss')?.checked),
   },
 });
-byId('disconnect').onclick = () => submit('stop_environment');
 poll(update);
