@@ -994,7 +994,10 @@ class DriveCalibrator(Node):
             self.manual_status = 'armed_idle'
 
     def _publish_status(self):
-        kind, duty = self.sequence[min(self.step_index, len(self.sequence) - 1)]
+        if self.sequence:
+            kind, duty = self.sequence[min(self.step_index, len(self.sequence) - 1)]
+        else:
+            kind, duty = 'manual', 0.0
         marker = Marker()
         marker.header.frame_id = 'base_link'
         marker.header.stamp = self.get_clock().now().to_msg()
@@ -1012,7 +1015,7 @@ class DriveCalibrator(Node):
         marker.lifetime = rclpy.duration.Duration(seconds=0.5).to_msg()
         obstacle = ('%.2f' % self.obstacle_distance
                     if math.isfinite(self.obstacle_distance) else '--')
-        if self.state in ('wait_tf', 'warmup', 'await_a', 'releasing_joy', 'cooldown', 'locking_coast', 'locking_map'):
+        if self.state in ('wait_tf', 'warmup', 'await_a', 'releasing_joy', 'cooldown', 'locking_coast', 'locking_map') or not self.sequence:
             marker.text = (
                 'CALIB %s | pushed %.1fm | KF %d | %s | obstacle %s m'
                 % (self.state, self.push_path_m, self.ndt_keyframes, self.motor_state, obstacle)
@@ -1028,10 +1031,10 @@ class DriveCalibrator(Node):
         payload = {
             'state': self.state,
             'sim_push_phase': self.sim_push_phase or '',
-            'step': min(self.step_index + 1, len(self.sequence)),
+            'step': min(self.step_index + 1, len(self.sequence)) if self.sequence else 0,
             'total_steps': len(self.sequence),
-            'phase_step': sum(step[0] == kind for step in self.sequence[:self.step_index + 1]),
-            'phase_total': sum(step[0] == kind for step in self.sequence),
+            'phase_step': sum(step[0] == kind for step in self.sequence[:self.step_index + 1]) if self.sequence else 0,
+            'phase_total': sum(step[0] == kind for step in self.sequence) if self.sequence else 0,
             'sim_push_speed': self.sim_push_speed,
             'kind': kind,
             'duty': duty,
