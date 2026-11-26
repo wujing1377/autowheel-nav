@@ -91,13 +91,15 @@ class Workflow:
         self.joy_cal_received = 0.0
         self.trim_state = {'left_pm': 1000, 'right_pm': 1000, 'queried': False}
         self.hardware_link = None
+        self.active_session_ports = None
+        self.active_c16 = False
         self.sensor_ages = {}
         self.sensor_rates = {}
         self.sensor_status_received = 0.0
         self.ndt_diag = {}
         self.ndt_history = deque(maxlen=60)
         self.ekf_diag = {}
-        self.nav_speed = 0.45
+        self.nav_speed = 0.50
         self.fix = None
         self.imu = None
         self.imu_heading_origin = None
@@ -424,7 +426,11 @@ class Workflow:
     def hardware_blocker(self):
         config = self.hardware_link
         if config and config['source'] == 'sensors':
-            return '' if time.monotonic() - self.imu_received < 3.0 and self.sensor_online('c16') else '等待 C16 和 IMU 数据'
+            if not self.active_session_ports:
+                return ''
+            imu_ok = time.monotonic() - self.imu_received < 3.0
+            c16_ok = (not self.active_c16) or self.sensor_online('c16')
+            return '' if (imu_ok and c16_ok) else '等待 C16 和 IMU 数据'
         if config and config['source'] == 'qemu':
             return 'QEMU 底盘用于通信联调。实车标定、建图和导航需实体底盘。'
         if config and not config['sensors']:
@@ -573,8 +579,11 @@ class Workflow:
             return '/index.html'
 
     def imu_calibration_ready(self):
-        return (self.world_status == 'running' and 'h30' in self.world_processes
-                and time.monotonic() - self.h30_received < 2.0)
+        if self.world_status != 'running':
+            return False
+        if not self.session_open and (self.hardware_link or {}).get('source') == 'sensors':
+            return bool((self.hardware_link.get('sensor_ports') or {}).get('imu'))
+        return 'h30' in self.world_processes and time.monotonic() - self.h30_received < 2.0
 
     def snapshot(self):
         with self.lock:
@@ -738,7 +747,8 @@ class Workflow:
     def stop_stage(self):
         imu_session = self.module == 'imu_calibration'
         drive_session = self.module == 'drive_calibration'
-        if not self.processes and not (self.module == 'manual' and self.status == 'running'):
+        has_session_sensors = any(k in self.world_processes for k in ('sensors', 'h30'))
+        if not self.processes and not has_session_sensors and not (self.module == 'manual' and self.status == 'running'):
             with self.lock:
                 if imu_session:
                     self.imu_calibration = None
@@ -759,6 +769,21 @@ class Workflow:
             self.emit('stage_stopping')
         except Exception as error:
             results.append({'component': 'task brake', 'error': str(error)})
+        if self.hardware and (self.hardware_link or {}).get('source') == 'sensors':
+            try:
+                sensors = self.world_processes.get('sensors')
+                if sensors and sensors.process.poll() is None:
+                    self.disable_lidars(self.active_session_ports)
+            except Exception as error:
+                results.append({'component': 'sensors disable', 'error': str(error)})
+            for key in ('sensors', 'h30'):
+                proc = self.world_processes.get(key)
+                if proc is not None:
+                    try:
+                        results.append({'component': key, **proc.stop(grace=10.0)})
+                        del self.world_processes[key]
+                    except Exception as error:
+                        results.append({'component': key, 'error': str(error)})
         remaining = []
         for name, process in reversed(self.processes):
             try:
@@ -776,6 +801,14 @@ class Workflow:
             self.last_pose = self.map_reference = None
             self.fused_pose = None
             self.hand_push = False
+            if self.hardware and (self.hardware_link or {}).get('source') == 'sensors':
+                self.active_session_ports = None
+                self.active_c16 = False
+                self.sensor_ages = {}
+                self.sensor_rates = {}
+                self.sensor_status_received = 0.0
+                self.imu_received = self.h30_received = 0.0
+                self.imu = self.fix = None
             if imu_session:
                 self.imu_calibration = None
                 self.session_open = bool(remaining)
@@ -823,7 +856,8 @@ class Workflow:
 
     def start_hardware(self, config, environment):
         if config and config['source'] == 'sensors':
-            self.start_hardware_sensors(config['sensor_ports'], environment)
+            if native_serial():
+                require_native_ports(config['sensor_ports'].values())
             return
         base_exists = bool(self.node.get_publishers_info_by_topic('/vehicle/base_connected'))
         args = ['ros2', 'run', 'nav_car_control', 'real_base', '--ros-args']
@@ -886,8 +920,9 @@ class Workflow:
             raise RuntimeError('无法读取 ROS 底盘配置')
         return response.values
 
-    def n10_order_topics(self):
-        ports = (self.hardware_link or {}).get('sensor_ports')
+    def n10_order_topics(self, ports=None):
+        if ports is None:
+            ports = (self.hardware_link or {}).get('sensor_ports')
         if ports is None:
             return ['/lslidar_order']
         return [topic for key, topic in (('n10', '/lslidar_order'), ('n10_right', '/n10_right/lslidar_order')) if key in ports]
@@ -931,19 +966,18 @@ class Workflow:
             while msop.recv(1212)[:2] != b'\xff\xee':
                 pass
 
-    def enable_n10(self):
-        for topic in self.n10_order_topics():
+    def enable_n10(self, ports=None):
+        for topic in self.n10_order_topics(ports):
             pub = self.n10_orders[topic]
             self.wait(lambda p=pub: p.get_subscription_count() > 0, 15.0, 'N10 控制订阅')
             pub.publish(Int8(data=1))
 
-    def disable_lidars(self):
+    def disable_lidars(self, ports=None):
         lslidar_control, motor_control = self.c16_srvs
-        for topic in self.n10_order_topics():
+        for topic in self.n10_order_topics(ports):
             pub = self.n10_orders[topic]
-            if pub.get_subscription_count() == 0:
-                raise RuntimeError(topic + ' 无订阅者')
-            pub.publish(Int8(data=0))
+            if pub.get_subscription_count() > 0:
+                pub.publish(Int8(data=0))
         if not self.sensor_online('c16'):
             return
         if not self.request_service('c16_laser', lslidar_control.Request(laser_control=0), 5.0).result:
@@ -965,8 +999,9 @@ class Workflow:
             except Exception:
                 pass
 
-    def start_sensor_nodes(self, environment, ports=None):
-        command = ['bash', str(self.root / 'scripts/run_real_sensors.sh'), 'rviz:=false', 'web:=false']
+    def start_sensor_nodes(self, environment, ports=None, c16_enabled=True):
+        command = ['bash', str(self.root / 'scripts/run_real_sensors.sh'), 'rviz:=false', 'web:=false',
+                   f'c16_enabled:={str(c16_enabled).lower()}']
         separate_h30 = native_serial() and (self.hardware_link or {}).get('source') == 'sensors'
         if ports is not None:
             command.extend(f'{key}_enabled:={str(key in ports).lower()}' for key in ('n10', 'gnss'))
@@ -975,21 +1010,57 @@ class Workflow:
         if separate_h30:
             command.append('h30_enabled:=false')
             self.start_h30(ports['imu'], environment)
-        self.enable_c16(optional=separate_h30)
+        if c16_enabled:
+            self.enable_c16(optional=separate_h30)
         self.start_world_process(command, 'sensors', environment)
-        self.wake_c16()
-        self.enable_n10()
+        if c16_enabled:
+            self.wake_c16()
+        self.enable_n10(ports)
+
+    def start_session_sensors(self, module, sensor_opts=None):
+        if not self.hardware or (self.hardware_link or {}).get('source') != 'sensors':
+            return
+        configured = dict(self.hardware_link.get('sensor_ports') or {})
+        opts = sensor_opts or {}
+        ports = {'imu': configured['imu']}
+        c16_enabled = module != 'imu_calibration'
+        if module in ('mapping', 'navigation'):
+            if opts.get('n10', True):
+                for key in ('n10', 'n10_right'):
+                    if key in configured:
+                        ports[key] = configured[key]
+            if opts.get('gnss', True) and 'gnss' in configured:
+                ports['gnss'] = configured['gnss']
+        elif module == 'calibration':
+            if opts.get('n10', False):
+                for key in ('n10', 'n10_right'):
+                    if key in configured:
+                        ports[key] = configured[key]
+        with self.lock:
+            self.active_session_ports = ports
+            self.active_c16 = c16_enabled
+            self.sensor_ages = {}
+            self.sensor_rates = {}
+            self.sensor_status_received = 0.0
+            self.imu_received = self.h30_received = 0.0
+        environment = {**os.environ, 'ROS_LOG_DIR': str((self.world_dir or self.root / 'log') / 'ros')}
+        self.start_hardware_sensors(ports, environment, c16_enabled=c16_enabled)
+        if module == 'imu_calibration':
+            self.wait(lambda: time.monotonic() - self.h30_received < 2.0, 12.0, 'H30 原始磁场数据')
+        else:
+            self.wait(lambda: time.monotonic() - self.imu_received < 3.0 and (not c16_enabled or self.sensor_online('c16')),
+                      20.0, 'C16 和 IMU 数据')
 
     def start_h30(self, port, environment=None):
         self.start_world_process(['bash', str(self.root / 'scripts/run_official_sensor.sh'), 'h30', port],
                                  'h30', environment)
 
-    def start_hardware_sensors(self, ports, environment):
+    def start_hardware_sensors(self, ports, environment, c16_enabled=True):
         if native_serial():
             require_native_ports(ports.values())
             if self.node.get_publishers_info_by_topic('/sensors/status'):
                 raise RuntimeError('实物传感器已运行，请先关闭已有进程')
-            self.start_sensor_nodes(environment, ports)
+            self.start_sensor_nodes(environment, ports, c16_enabled=c16_enabled)
             return
         defaults = {key: SENSOR_PORTS[key] for key in ports}
         if self.node.get_publishers_info_by_topic('/sensors/status'):
@@ -1253,7 +1324,7 @@ class Workflow:
             nav_params = yaml.safe_load(template.read_text())
             nav_params['controller_server']['ros__parameters']['FollowPath']['desired_linear_vel'] = settings['nav_speed_mps']
             if self.hardware:
-                ports = (self.hardware_link or {}).get('sensor_ports', {})
+                ports = self.active_session_ports or (self.hardware_link or {}).get('sensor_ports', {})
                 local = nav_params['local_costmap']['local_costmap']['ros__parameters']
                 glob = nav_params['global_costmap']['global_costmap']['ros__parameters']
                 collision = nav_params['collision_monitor']['ros__parameters']
@@ -1280,7 +1351,7 @@ class Workflow:
         if module == 'mapping':
             launch_settings.extend(f'{key}:={settings[key]}' for key in ('grid_min_obstacle_height', 'grid_max_obstacle_height'))
         if self.hardware:
-            ports = (self.hardware_link or {}).get('sensor_ports', {})
+            ports = self.active_session_ports or (self.hardware_link or {}).get('sensor_ports', {})
             launch_settings.append('pointcloud_input:=/lidar_16/points/self_filtered')
             launch_settings.append(f"ekf_gnss:={str('gnss' in ports).lower()}")
         if hand_push:
@@ -1541,7 +1612,7 @@ class Workflow:
             self.apply_drive_calibration()
 
     @staticmethod
-    def navigation_settings(settings, mapping=False, default_speed=0.65):
+    def navigation_settings(settings, mapping=False, default_speed=0.50):
         defaults = {'nav_speed_mps': default_speed}
         if mapping:
             defaults.update(grid_min_obstacle_height=0.08, grid_max_obstacle_height=2.0)
@@ -1570,7 +1641,8 @@ class Workflow:
         self.emit('navigation_speed_changed', target_mps=speed)
 
     def start_imu_calibration(self):
-        ports = self.hardware_link['sensor_ports']
+        self.start_session_sensors('imu_calibration')
+        ports = self.active_session_ports or self.hardware_link['sensor_ports']
         name = datetime.now().strftime('%Y%m%d-%H%M%S-imu-') + uuid.uuid4().hex[:6]
         directory = self.root / 'log/imu_calibration' / name
         directory.mkdir(parents=True)
@@ -1696,7 +1768,7 @@ class Workflow:
 
     def submit(self, payload):
         if not isinstance(payload, dict) or set(payload) - {'action', 'artifact', 'experiment', 'settings',
-                                                              'scenario', 'gui', 'name', 'hardware', 'north'}:
+                                                              'scenario', 'gui', 'name', 'hardware', 'north', 'sensors'}:
             raise ValueError('invalid workflow request fields')
         action = payload.get('action')
         stage_starts = ('start_calibration', 'start_mapping', 'start_navigation', 'start_hand_push')
@@ -1820,6 +1892,7 @@ class Workflow:
             elif action == 'start_imu_calibration':
                 self.start_imu_calibration()
             elif action == 'start_drive_calibration':
+                self.start_session_sensors('calibration', payload.get('sensors'))
                 self.start_stage('calibration', '', experiment={}, hand_push=True, drive_session=True)
                 with self.lock:
                     self.session_open = True
@@ -1835,7 +1908,10 @@ class Workflow:
                 self.start_manual_session()
             elif action in ('start_calibration', 'start_mapping', 'start_navigation', 'handoff_navigation'):
                 handoff = action == 'handoff_navigation'
-                self.start_stage('navigation' if handoff else action[6:], payload.get('artifact', ''),
+                mod = 'navigation' if handoff else action[6:]
+                if not handoff:
+                    self.start_session_sensors(mod, payload.get('sensors'))
+                self.start_stage(mod, payload.get('artifact', ''),
                                  payload.get('experiment'), payload.get('settings'), handoff)
                 with self.lock:
                     self.session_open = True

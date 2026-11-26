@@ -65,7 +65,7 @@ function update(state) {
   const maps = (state.artifacts?.maps || []).filter(m => m.environment === world.kind);
 
   byId('env-dot').className = 'dot ' + (connected ? 'ok' : state.action === 'start_environment' ? 'warn' : '');
-  byId('env-text').textContent = connected ? '传感器就绪' : state.action === 'start_environment' ? '连接中…' : '未连接';
+  byId('env-text').textContent = connected ? '端口已配置' : state.action === 'start_environment' ? '保存中…' : '待配置端口';
   byId('esp-dot').className = 'dot ' + (world.base_connected ? 'ok' : '');
 
   const trim = state.telemetry?.base?.trim;
@@ -81,14 +81,28 @@ function update(state) {
     c => c.path === 'calibration/real_drive.json' ? '默认标定' : c.path.split('/').slice(-2).join('/'));
   syncSelect(byId('map-select'), maps, '暂无地图', m => m.path, m => m.label);
 
+  const ports = world.hardware?.sensor_ports || {};
+  const hasN10 = Boolean(ports.n10 || ports.n10_right);
+  const hasGnss = Boolean(ports.gnss);
+  for (const id of ['drive-n10', 'map-n10', 'nav-n10']) {
+    const el = byId(id);
+    if (!el) continue;
+    el.disabled = !connected || !hasN10 || state.busy || requested;
+    if (!hasN10) el.checked = false;
+  }
+  for (const id of ['map-gnss', 'nav-gnss']) {
+    const el = byId(id);
+    if (!el) continue;
+    el.disabled = !connected || !hasGnss || state.busy || requested;
+    if (!hasGnss) el.checked = false;
+  }
+
   byId('next').classList.toggle('locked', !connected);
   byId('enter').disabled = !connected || !world.imu_calibration_ready || state.busy || requested;
   byId('enter-drive').disabled = !connected || !world.ready || state.busy || requested;
   byId('calib-select').disabled = !connected || !calibrations.length || state.busy || requested;
-  byId('mapping-speed').disabled = !connected || !calibrations.length || state.busy || requested;
   byId('enter-mapping').disabled = !connected || !world.ready || !calibrations.length || state.busy || requested;
   byId('map-select').disabled = !connected || !maps.length || state.busy || requested;
-  byId('nav-speed').disabled = !connected || !maps.length || state.busy || requested;
   byId('enter-navigation').disabled = !connected || !world.ready || !maps.length || state.busy || requested;
   byId('disconnect').hidden = !connected;
   byId('disconnect').disabled = state.busy || requested;
@@ -101,8 +115,8 @@ function update(state) {
     loadPorts();
   }
   const connect = byId('connect');
-  connect.textContent = connected ? '已连接'
-    : state.action === 'start_environment' ? '连接中…' : '连接传感器';
+  connect.textContent = connected ? '已保存（待启动会话）'
+    : state.action === 'start_environment' ? '保存中…' : '保存端口配置';
   if (state.error) showMessage(state.error, true);
   else if (connected) showMessage('');
 }
@@ -136,14 +150,22 @@ byId('real-form').onsubmit = event => {
   submit('start_environment', { hardware: { source: 'sensors', sensor_ports } });
 };
 byId('enter').onclick = () => submit('start_imu_calibration');
-byId('enter-drive').onclick = () => submit('start_drive_calibration');
+byId('enter-drive').onclick = () => submit('start_drive_calibration', {
+  sensors: { n10: Boolean(byId('drive-n10')?.checked) },
+});
 byId('enter-mapping').onclick = () => submit('start_mapping', {
   artifact: byId('calib-select').value,
-  settings: { nav_speed_mps: byId('mapping-speed').valueAsNumber || 0.45 },
+  sensors: {
+    n10: Boolean(byId('map-n10')?.checked),
+    gnss: Boolean(byId('map-gnss')?.checked),
+  },
 });
 byId('enter-navigation').onclick = () => submit('start_navigation', {
   artifact: byId('map-select').value,
-  settings: { nav_speed_mps: byId('nav-speed').valueAsNumber || 0.45 },
+  sensors: {
+    n10: Boolean(byId('nav-n10')?.checked),
+    gnss: Boolean(byId('nav-gnss')?.checked),
+  },
 });
 byId('disconnect').onclick = () => submit('stop_environment');
 poll(update);

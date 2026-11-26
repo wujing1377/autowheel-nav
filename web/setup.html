@@ -30,7 +30,7 @@
         <span id="mobile-url-ssid" class="mobile-popover-ssid">局域网</span>
         <span id="mobile-url-value" class="mobile-popover-url mono">—</span>
       </div>
-      <button id="disconnect" class="btn-ghost" type="button" hidden>断开</button>
+      <button id="disconnect" class="btn-ghost" type="button" hidden>修改端口</button>
     </div>
   </header>
 
@@ -68,7 +68,7 @@
             <span class="port-name">G60</span>
             <select id="gnss"></select>
           </label>
-          <button type="submit" id="connect" class="btn-primary btn-lg" style="margin-top:6px;width:100%">连接传感器</button>
+          <button type="submit" id="connect" class="btn-primary btn-lg" style="margin-top:6px;width:100%">保存端口配置</button>
         </form>
         <div style="display:flex;justify-content:space-between;font-size:11.5px;color:var(--text-muted);padding-top:10px;border-top:1px solid var(--line-subtle)">
           <span>NVS 配平</span>
@@ -87,6 +87,9 @@
             </div>
             <div class="mc-title">油门标定</div>
             <div class="mc-meta mono">5 档位 · 8 动作 · NVS</div>
+            <div class="mc-toggles">
+              <label class="mc-toggle"><input id="drive-n10" type="checkbox"><span>N10</span></label>
+            </div>
           </div>
           <div class="mc-foot">
             <button class="btn-primary" type="button" id="enter-drive" style="width:100%;height:34px">进入</button>
@@ -116,10 +119,13 @@
             </div>
             <div class="mc-title">点云建图</div>
             <div class="mc-meta mono">NDT-SLAM</div>
+            <div class="mc-toggles">
+              <label class="mc-toggle"><input id="map-n10" type="checkbox" checked><span>N10</span></label>
+              <label class="mc-toggle"><input id="map-gnss" type="checkbox" checked><span>GNSS</span></label>
+            </div>
           </div>
           <div class="mc-foot">
             <select id="calib-select" aria-label="标定文件"></select>
-            <input id="mapping-speed" class="mono" type="number" min="0.05" max="1.6" step="0.05" value="0.45" aria-label="速度">
             <button class="btn-secondary" type="button" id="enter-mapping" style="height:32px">开始</button>
           </div>
         </div>
@@ -131,10 +137,13 @@
             </div>
             <div class="mc-title">自主导航</div>
             <div class="mc-meta mono">Nav2</div>
+            <div class="mc-toggles">
+              <label class="mc-toggle"><input id="nav-n10" type="checkbox" checked><span>N10</span></label>
+              <label class="mc-toggle"><input id="nav-gnss" type="checkbox" checked><span>GNSS</span></label>
+            </div>
           </div>
           <div class="mc-foot">
             <select id="map-select" aria-label="地图"></select>
-            <input id="nav-speed" class="mono" type="number" min="0.05" max="1.6" step="0.05" value="0.45" aria-label="速度">
             <button class="btn-secondary" type="button" id="enter-navigation" style="height:32px">出发</button>
           </div>
         </div>

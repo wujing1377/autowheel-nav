@@ -18,13 +18,14 @@ def generate_launch_description():
     self_filter = ExecuteProcess(cmd=[sys.executable, str(root / 'scripts/lidar_self_filter.py'),
                                       '--ros-args', '-p', 'use_sim_time:=false'], output='screen')
     ports = {key: LaunchConfiguration(key + '_device') for key in ('n10', 'n10_right', 'imu', 'gnss')}
+    c16_enabled = IfCondition(LaunchConfiguration('c16_enabled'))
     first_n10 = IfCondition(LaunchConfiguration('n10_enabled'))
     second_n10 = LaunchConfigurationNotEquals('n10_right_device', '')
     gnss_enabled = IfCondition(LaunchConfiguration('gnss_enabled'))
     h30_enabled = IfCondition(LaunchConfiguration('h30_enabled'))
     drivers = [
         ExecuteProcess(cmd=['bash', str(root / 'scripts/run_official_lidar.sh'), 'c16'],
-                       name='official_c16', output='screen'),
+                       name='official_c16', output='screen', condition=c16_enabled),
         *[ExecuteProcess(cmd=['bash', str(root / 'scripts/run_official_lidar.sh'), 'n10', ports[key], side],
                          name='official_' + key, output='screen', condition=condition)
           for key, side, condition in [('n10', 'left', first_n10), ('n10_right', 'right', second_n10)]],
@@ -34,6 +35,7 @@ def generate_launch_description():
     ]
     nodes = [DeclareLaunchArgument('rviz', default_value='true'),
              DeclareLaunchArgument('web', default_value='true'),
+             DeclareLaunchArgument('c16_enabled', default_value='true'),
              DeclareLaunchArgument('n10_enabled', default_value='true'),
              DeclareLaunchArgument('h30_enabled', default_value='true'),
              DeclareLaunchArgument('gnss_enabled', default_value='true'),

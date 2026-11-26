@@ -1091,6 +1091,35 @@ body.launcher-page {
 .mc-foot select { flex: 1; min-width: 0; }
 .mc-foot input[type="number"] { width: 62px; text-align: center; }
 
+.mc-toggles {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-top: 10px;
+}
+.mc-toggle {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 3px 8px;
+  border-radius: var(--r-pill);
+  background: var(--bg-elevated);
+  border: 1px solid var(--line-subtle);
+  font-size: 11px;
+  color: var(--text-secondary);
+  cursor: pointer;
+  user-select: none;
+}
+.mc-toggle:has(input:checked) {
+  color: var(--text-primary);
+  border-color: rgba(56, 189, 248, 0.35);
+}
+.mc-toggle:has(input:disabled) {
+  opacity: 0.35;
+  cursor: not-allowed;
+}
+.mc-toggle input { accent-color: var(--cyan); }
+
 /* =========================================================
    IMU CALIBRATION PAGE (imu-calibration.html)
    ========================================================= */

@@ -88,7 +88,7 @@ function stampNow() {
 }
 
 function syncSpeedUi(val) {
-  const v = Math.max(0.10, Math.min(1.20, Number(val) || 0.45));
+  const v = Math.max(0.10, Math.min(1.20, Number(val) || 0.50));
   byId('nav-speed').value = v.toFixed(2);
   byId('speed-val').innerHTML = `${v.toFixed(2)}<span>m/s</span>`;
   document.querySelectorAll('.preset-btn').forEach(btn => {
@@ -530,7 +530,7 @@ byId('send-waypoints').onclick = () => {
 byId('undo-waypoint').onclick = () => { waypoints.pop(); updateWaypointUi(); };
 byId('clear-waypoints').onclick = () => { waypoints.length = 0; updateWaypointUi(); };
 byId('save-map').onclick = () => submit('save_map', { name: byId('map-name').value.trim() });
-byId('handoff-nav').onclick = () => submit('handoff_navigation', { settings: { nav_speed_mps: Number(byId('nav-speed').value) || 0.45 } });
+byId('handoff-nav').onclick = () => submit('handoff_navigation', { settings: { nav_speed_mps: Number(byId('nav-speed').value) || 0.50 } });
 
 setInterval(fetchGridLayer, 1000);
 setInterval(fetchCostmapLayer, 600);
