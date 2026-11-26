@@ -952,6 +952,19 @@ class Workflow:
         if not self.request_service('c16_motor', motor_control.Request(motor_control=0), 5.0).result:
             raise RuntimeError('C16 停转电机失败')
 
+    def wake_c16(self):
+        lslidar_control, motor_control = self.c16_srvs
+        if self.clients['c16_motor'].wait_for_service(timeout_sec=8.0):
+            try:
+                self.request_service('c16_motor', motor_control.Request(motor_control=1), 5.0)
+            except Exception:
+                pass
+        if self.clients['c16_laser'].wait_for_service(timeout_sec=5.0):
+            try:
+                self.request_service('c16_laser', lslidar_control.Request(laser_control=1), 5.0)
+            except Exception:
+                pass
+
     def start_sensor_nodes(self, environment, ports=None):
         command = ['bash', str(self.root / 'scripts/run_real_sensors.sh'), 'rviz:=false', 'web:=false']
         separate_h30 = native_serial() and (self.hardware_link or {}).get('source') == 'sensors'
@@ -964,6 +977,7 @@ class Workflow:
             self.start_h30(ports['imu'], environment)
         self.enable_c16(optional=separate_h30)
         self.start_world_process(command, 'sensors', environment)
+        self.wake_c16()
         self.enable_n10()
 
     def start_h30(self, port, environment=None):
