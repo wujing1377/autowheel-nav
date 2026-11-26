@@ -176,7 +176,7 @@ class DriveCalibrator(Node):
             self.sim_push_distance = min(self.sim_push_distance, max(1.2, self.max_segment_distance * 0.75))
         if self.max_segment_distance <= 0.5:
             raise ValueError('max_segment_distance must be greater than 0.5 m')
-        if not self.sequence or any(not 0 < abs(duty) <= 1.0 for _, duty in self.sequence):
+        if self.workbench_phase != 'manual' and (not self.sequence or any(not 0 < abs(duty) <= 1.0 for _, duty in self.sequence)):
             raise ValueError('duties must contain values in [-1, 1], excluding zero')
 
         qos = QoSProfile(depth=10, reliability=ReliabilityPolicy.RELIABLE)
