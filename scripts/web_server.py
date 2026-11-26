@@ -191,7 +191,7 @@ class MapCache:
     def on_ndt_map(self, msg):
         pts = read_points_numpy(msg, field_names=('x', 'y', 'z'), skip_nans=True)
         pts = pts[np.isfinite(pts).all(axis=1)]
-        step = max(1, (len(pts) + 4999) // 5000)
+        step = max(1, (len(pts) + 2499) // 2500)
         self.ndt_map_pub.publish(String(data=json.dumps({'points': self.xy(pts[::step])}, separators=(',', ':'))))
 
     def update_visualization(self):

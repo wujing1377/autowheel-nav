@@ -1046,6 +1046,11 @@ class Workflow:
             self.sensor_rates = {}
             self.sensor_status_received = 0.0
             self.imu_received = self.h30_received = 0.0
+        if c16_enabled and subprocess.run(
+            ['ping', '-c', '1', '-W', '1', '192.168.1.200'],
+            stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+        ).returncode != 0:
+            raise RuntimeError('C16 雷达未连接或未上电（192.168.1.200 不可达）')
         environment = {**os.environ, 'ROS_LOG_DIR': str((self.world_dir or self.root / 'log') / 'ros')}
         self.start_hardware_sensors(ports, environment, c16_enabled=c16_enabled)
         if module == 'imu_calibration':

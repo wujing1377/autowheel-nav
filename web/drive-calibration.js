@@ -445,7 +445,13 @@ function drawWheelchair(x, y, px, py, yaw) {
   ctx.restore();
 }
 
+let lastDraw = 0;
 function draw(now) {
+  if (!drag && now - lastDraw < 45) {
+    requestAnimationFrame(draw);
+    return;
+  }
+  lastDraw = now;
   const { clientWidth: width, clientHeight: height } = canvas;
   if (width && height) {
     const dpr = window.devicePixelRatio || 1;
@@ -520,6 +526,7 @@ byId('center').onclick = () => { center = pose ? pose.slice(0, 2) : [0, 0]; };
 async function submit(action, options = {}) {
   if (requested) return;
   requested = true;
+  showMessage('正在执行…');
   try {
     await act(action, options);
   } catch (error) {

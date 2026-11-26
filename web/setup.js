@@ -117,14 +117,24 @@ function update(state) {
   const connect = byId('connect');
   connect.textContent = connected ? '已保存（待启动会话）'
     : state.action === 'start_environment' ? '保存中…' : '保存端口配置';
+  const ACTION_LABELS = {
+    start_environment: '正在保存端口配置…',
+    stop_environment: '正在断开配置…',
+    start_imu_calibration: '正在启动 H30 IMU 与标定会话…',
+    start_drive_calibration: '正在启动 C16 / IMU 与标定会话…',
+    start_mapping: '正在启动传感器与建图会话…',
+    start_navigation: '正在启动传感器与导航会话…',
+    stop: '正在停止当前会话…',
+  };
   if (state.error) showMessage(state.error, true);
+  else if (state.busy || requested) showMessage(ACTION_LABELS[state.action] || '正在处理请求，请稍候…');
   else if (connected) showMessage('');
 }
 
 async function submit(action, options) {
   if (requested) return;
   requested = true;
-  showMessage('');
+  showMessage('正在提交请求…');
   if (current) update(current);
   try {
     await act(action, options);
