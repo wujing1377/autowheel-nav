@@ -755,7 +755,6 @@ class Workflow:
             with self.lock:
                 if imu_session:
                     self.imu_calibration = None
-        self.imu_firmware = None
                     self.session_open = False
                 self.status = 'idle'
             return
