@@ -447,10 +447,25 @@ class Workflow:
         fix = self.fix_position()
         if fix is None:
             return {'status': 'waiting_fix', 'message': '等待有效的 GNSS 定位'}
-        x, y = self.local_xy(self.map_reference, fix)
-        return {'status': 'ready', 'x': x, 'y': y,
-                'antenna_x': self.map_reference.get('antenna_x', 0.0),
-                'antenna_y': self.map_reference.get('antenna_y', 0.0)}
+        if self.imu is None or not self.fresh(self.imu_received, 3.0):
+            return {'status': 'waiting_imu', 'message': '等待 IMU / 磁力计航向数据'}
+        if self.hardware:
+            if self.geo_alignment is None:
+                return {'status': 'unreferenced', 'message': '地理航向对齐器未就绪'}
+            yaw = self.geo_alignment.map_yaw(self.fix[0], self.yaw(self.imu.orientation), self.map_reference)
+        else:
+            if self.imu_heading_origin is None or self.scenario not in self.SCENARIOS:
+                return {'status': 'waiting_imu', 'message': '等待仿真 IMU 航向基准'}
+            world_yaw = self.SCENARIOS[self.scenario]['spawn']['yaw'] + self.yaw(self.imu.orientation) - self.imu_heading_origin
+            raw = world_yaw - float(self.map_reference.get('yaw', 0.0))
+            yaw = math.atan2(math.sin(raw), math.cos(raw))
+        ant_x, ant_y = self.local_xy(self.map_reference, fix)
+        ax = float(self.map_reference.get('antenna_x', 0.0))
+        ay = float(self.map_reference.get('antenna_y', 0.0))
+        x = ant_x - math.cos(yaw) * ax + math.sin(yaw) * ay
+        y = ant_y - math.sin(yaw) * ax - math.cos(yaw) * ay
+        return {'status': 'ready', 'x': x, 'y': y, 'yaw': yaw,
+                'antenna_x': ax, 'antenna_y': ay}
 
     def base_link_ready(self):
         return self.base_connected and self.fresh(self.base_received, 2.0)
@@ -1297,7 +1312,8 @@ class Workflow:
         if module == 'mapping' and not hand_push:
             reference = self.mapping_reference()
         geo_alignment = None
-        if hand_push and 'gnss' in (self.hardware_link or {}).get('sensor_ports', {}):
+        hw_ports = self.active_session_ports or (self.hardware_link or {}).get('sensor_ports', {})
+        if self.hardware and 'gnss' in hw_ports and (hand_push or module in ('mapping', 'navigation')):
             extrinsics = yaml.safe_load((self.root / 'src/nav_car_bringup/config/real_sensors.yaml').read_text())['extrinsics']
             geo_alignment = GeoReference(extrinsics, self.imu_north_reference())
         self.cache.clear()
@@ -1490,6 +1506,8 @@ class Workflow:
                 raise RuntimeError('地图文件保存不完整')
             metadata = json.loads((run / 'session.json').read_text())
             metadata['map_saved'] = True
+            if self.map_reference is not None:
+                metadata['geo_reference'] = self.map_reference
             if name:
                 metadata['map_name'] = name
             temporary = run / 'session.json.tmp'

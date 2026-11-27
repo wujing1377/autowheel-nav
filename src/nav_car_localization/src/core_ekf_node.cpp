@@ -89,7 +89,7 @@ public:
         [this](const sensor_msgs::msg::NavSatFix::SharedPtr msg) { on_gnss(*msg); });
     }
     initial_sub_ = create_subscription<Pose>("/initialpose", 10,
-      [this](const Pose::SharedPtr) { global_ready_ = false; measurements_.clear(); });
+      [this](const Pose::SharedPtr msg) { on_initial_pose(*msg); });
     odom_pub_ = create_publisher<nav_msgs::msg::Odometry>("/odom", 10);
     global_pub_ = create_publisher<Pose>("/ekf/pose_with_covariance", 10);
     twist_pub_ = create_publisher<Twist>("/ekf/twist_with_covariance", 10);
@@ -143,6 +143,37 @@ private:
     }
   }
 
+  void on_initial_pose(const Pose & msg) {
+    if (!msg.header.frame_id.empty() && msg.header.frame_id != "map") { return; }
+    const auto & p = msg.pose.pose.position;
+    const auto & q = msg.pose.pose.orientation;
+    const double qnorm = std::hypot(std::hypot(q.x, q.y), std::hypot(q.z, q.w));
+    if (!std::isfinite(p.x) || !std::isfinite(p.y) || !std::isfinite(qnorm) || qnorm < 0.5) { return; }
+    const double heading = yaw(q);
+    measurements_.erase(std::remove_if(measurements_.begin(), measurements_.end(),
+      [](const Measurement & measurement) { return measurement.source < 2; }), measurements_.end());
+    core::Vector6d state = local_.getLatestX();
+    state(0) = p.x;
+    state(1) = p.y;
+    state(2) = heading;
+    state(3) = 0.0;
+    core::Matrix6d covariance = core::Matrix6d::Identity() * 0.25;
+    if (std::isfinite(msg.pose.covariance[0]) && msg.pose.covariance[0] > 0.0) {
+      covariance(0, 0) = msg.pose.covariance[0];
+    }
+    if (std::isfinite(msg.pose.covariance[7]) && msg.pose.covariance[7] > 0.0) {
+      covariance(1, 1) = msg.pose.covariance[7];
+    }
+    if (std::isfinite(msg.pose.covariance[35]) && msg.pose.covariance[35] > 0.0) {
+      covariance(2, 2) = msg.pose.covariance[35];
+    }
+    covariance(3, 3) = yaw_bias_ ? 0.0001 : 0.0;
+    global_.init(state, covariance, steps_);
+    global_ready_ = true;
+    ndt_converged_ = false;
+    last_ndt_stamp_ = rclcpp::Time(0, 0, RCL_ROS_TIME);
+  }
+
   void on_ndt(const Pose & msg, bool reseed = false) {
     const rclcpp::Time stamp(msg.header.stamp);
     const double age = (now() - stamp).seconds();
@@ -155,7 +186,7 @@ private:
         !(covariance_xy[7] > 0.0 && covariance_xy[7] < 1.0) ||
         !(covariance_xy[35] > 0.0 && std::isfinite(covariance_xy[35]))) { return; }
     last_ndt_stamp_ = stamp;
-    if (!global_ready_ || reseed) {
+    if (!global_ready_ || !ndt_converged_ || reseed) {
       measurements_.erase(std::remove_if(measurements_.begin(), measurements_.end(),
         [](const Measurement & measurement) { return measurement.source < 2; }), measurements_.end());
       core::Vector6d state = local_.getLatestX();
@@ -171,6 +202,7 @@ private:
       covariance(3, 3) = yaw_bias_ ? 0.0001 : 0.0;
       global_.init(state, covariance, steps_);
       global_ready_ = true;
+      ndt_converged_ = true;
       ++accepted_[0];
       return;
     }
@@ -180,7 +212,8 @@ private:
   }
 
   void on_gnss(const sensor_msgs::msg::NavSatFix & msg) {
-    if (!get_parameter("gnss.origin_configured").as_bool() || msg.status.status < 0 || !global_ready_ ||
+    if (!get_parameter("gnss.origin_configured").as_bool() || msg.status.status < 0 ||
+        !global_ready_ || !ndt_converged_ ||
         !std::isfinite(msg.latitude) || !std::isfinite(msg.longitude)) {
       ++rejected_[1];
       return;
@@ -297,6 +330,7 @@ private:
         history_.clear();
         measurements_.clear();
         global_ready_ = false;
+        ndt_converged_ = false;
         last_ndt_stamp_ = rclcpp::Time(0, 0, RCL_ROS_TIME);
       }
       return;
@@ -351,8 +385,9 @@ private:
     auto & status = array.status.emplace_back();
     status.name = "core_ekf: observations";
     status.hardware_id = "navigation";
-    status.level = global_ready_ ? 0 : 1;
-    status.message = global_ready_ ? "initialized" : "waiting for accepted NDT alignment";
+    status.level = ndt_converged_ ? 0 : 1;
+    status.message = ndt_converged_ ? "initialized" :
+      (global_ready_ ? "previewing initial pose (waiting for NDT alignment)" : "waiting for accepted NDT alignment");
     const std::array<std::string, 4> names{"ndt", "gnss", "imu", "open_loop"};
     const std::array<bool, 4> enabled{ndt_enabled_, gnss_enabled_, imu_enabled_, wheel_enabled_};
     for (size_t i = 0; i < 4; ++i) {
@@ -371,6 +406,7 @@ private:
 
   bool imu_enabled_, ndt_enabled_, gnss_enabled_, wheel_enabled_, yaw_bias_;
   bool global_ready_{false};
+  bool ndt_converged_{false};
   double rate_, pose_gate_, twist_gate_, pose_delay_, twist_delay_, proc_yaw_, proc_vx_, proc_wz_;
   double imu_variance_, gnss_variance_;
   int steps_, pose_smoothing_, twist_smoothing_, ticks_{0};

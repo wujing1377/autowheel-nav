@@ -748,6 +748,7 @@ private:
       std::hypot(direct_x - rough_x, direct_y - rough_y) < 1.0 &&
       std::abs(direct_dyaw) < 0.35;
     if (direct_ok) {
+      if (generation != initial_generation_) { return; }
       AlignmentCandidate seed_candidate;
       seed_candidate.x = direct_x;
       seed_candidate.y = direct_y;
@@ -904,6 +905,7 @@ private:
   }
 
   void on_cloud(const sensor_msgs::msg::PointCloud2::SharedPtr msg) {
+    apply_initial_request();
     const auto started = std::chrono::steady_clock::now();
     const rclcpp::Time stamp(msg->header.stamp);
     const double age = (now() - stamp).seconds();

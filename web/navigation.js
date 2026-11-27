@@ -22,6 +22,10 @@ let ppm = 32;
 let tool = 'view';
 let drag = null;
 let dragPose = null;
+let initialArrow = null;
+let initProgress = null;
+let autoGnssSentSession = '';
+let rosConnected = false;
 let lastGoal = null;
 let globalPlan = [];
 let localPlan = [];
@@ -107,6 +111,12 @@ function connect(port) {
   url.port = port;
   url.pathname = '/';
   ros = new ROSLIB.Ros({ url: url.origin });
+  ros.on('connection', () => {
+    rosConnected = true;
+    if (state) maybeAutoGnss(state);
+  });
+  ros.on('close', () => { rosConnected = false; });
+  ros.on('error', () => { rosConnected = false; });
 
   goalPub = new ROSLIB.Topic({ ros, name: '/web/goal_pose', messageType: 'geometry_msgs/PoseStamped' });
   waypointsPub = new ROSLIB.Topic({ ros, name: '/web/waypoints', messageType: 'nav_msgs/Path' });
@@ -145,6 +155,13 @@ function connect(port) {
     const badge = byId('collision-status');
     badge.textContent = collisionStop ? '停障触发' : '安全';
     badge.className = collisionStop ? 'err' : 'ok';
+  });
+  new ROSLIB.Topic({ ros, name: '/ndt/initialization_progress', messageType: 'std_msgs/String' }).subscribe(msg => {
+    try {
+      initProgress = JSON.parse(msg.data);
+    } catch (_err) {
+      initProgress = null;
+    }
   });
   new ROSLIB.Topic({ ros, name: '/vehicle/stop_latched', messageType: 'std_msgs/Bool' }).subscribe(msg => {
     byId('estop').hidden = Boolean(msg.data);
@@ -194,6 +211,39 @@ async function fetchCostmapLayer() {
   } catch (_err) {}
 }
 
+function publishInitialPose(wx, wy, wyaw, sigmaXy = 0.5, sigmaYaw = 0.26, label = '初始位姿已发送') {
+  if (!initialPosePub || !rosConnected) return false;
+  const cov = new Array(36).fill(0);
+  cov[0] = sigmaXy * sigmaXy;
+  cov[7] = sigmaXy * sigmaXy;
+  cov[35] = sigmaYaw * sigmaYaw;
+  initialPosePub.publish({
+    header: { frame_id: 'map', stamp: ZERO_STAMP },
+    pose: { pose: { position: { x: wx, y: wy, z: 0 }, orientation: quatOf(wyaw) }, covariance: cov },
+  });
+  initialArrow = [wx, wy, wyaw];
+  initProgress = { phase: 'searching', count: 0, total: 200 };
+  center = [wx, wy];
+  centeredOnce = true;
+  if (currentSession) autoGnssSentSession = currentSession;
+  navStatusText = label;
+  byId('nav-status').textContent = navStatusText;
+  return true;
+}
+
+function maybeAutoGnss(s) {
+  if (!s || s.module !== 'navigation' || !s.session) return;
+  if (autoGnssSentSession === s.session) return;
+  if (s.ndt_health !== 'waiting') {
+    autoGnssSentSession = s.session;
+    return;
+  }
+  const seed = s.gnss_seed;
+  if (seed?.status === 'ready' && Number.isFinite(seed.x) && Number.isFinite(seed.y) && Number.isFinite(seed.yaw)) {
+    publishInitialPose(seed.x, seed.y, seed.yaw, 2.0, 0.35, '已自动发送 GNSS 初始位姿');
+  }
+}
+
 function setTool(next) {
   tool = next;
   for (const name of ['view', 'initial', 'goal', 'waypoints']) {
@@ -232,6 +282,12 @@ function update(next) {
     localPlan = [];
     centeredOnce = false;
     centeredOnMap = false;
+    initialArrow = null;
+    initProgress = null;
+  }
+  if (state.ndt_health === 'healthy') {
+    initialArrow = null;
+    initProgress = null;
   }
   byId('session-title').textContent = mapping ? '点云建图' : '自主导航';
   byId('mode-initial').hidden = mapping;
@@ -268,6 +324,16 @@ function update(next) {
   if (chipLeft) chipLeft.hidden = !active.includes('n10');
   const chipRight = byId('chip-scan-right');
   if (chipRight) chipRight.hidden = !active.includes('n10_right');
+  const gnssBtn = byId('mode-gnss');
+  if (gnssBtn) {
+    const showGnss = !mapping && active.includes('gnss');
+    gnssBtn.hidden = !showGnss;
+    const seed = state.gnss_seed;
+    const gnssReady = showGnss && seed?.status === 'ready' && Number.isFinite(seed.yaw);
+    gnssBtn.disabled = !gnssReady;
+    gnssBtn.title = gnssReady ? '使用 GNSS + 磁力计/IMU 航向放置初始位姿' : (seed?.message || '等待 GNSS / IMU 航向');
+  }
+  maybeAutoGnss(state);
 
   const trackEl = byId('tracking');
   trackEl.textContent = healthLabels[state.ndt_health] || state.ndt_health || '—';
@@ -297,7 +363,17 @@ function update(next) {
 
   if (state.error) showMessage(state.error, true);
   else if (state.busy) showMessage('处理中…');
-  else if (!mapping && state.ndt_health === 'waiting') showMessage('等待初始位姿：请点击「初始位姿」并在地图上拖拽朝向');
+  else if (!mapping && state.ndt_health === 'initializing') {
+    if (initProgress?.phase === 'failed') {
+      showMessage('初始位姿未对齐：请参考实时点云偏差重新拖拽「初始位姿」或点「GNSS 定位」', true);
+    } else if (initProgress?.phase === 'verifying') {
+      showMessage('NDT 初步对齐，正在连续验证…（可随时重放初始位姿）');
+    } else if (initProgress?.phase === 'searching' && initProgress.count > 0) {
+      showMessage(`NDT 初始化搜索中 (${initProgress.count}/${initProgress.total})… 可随时拖拽新箭头打断`);
+    } else {
+      showMessage('NDT 初始化对齐中… 可随时拖拽新箭头打断');
+    }
+  } else if (!mapping && state.ndt_health === 'waiting') showMessage('等待初始位姿：请点击「初始位姿」拖拽朝向，或点击「GNSS 定位」');
   else if (state.saved && mapping) showMessage(`已保存：${state.saved_map}`);
   else showMessage('');
 }
@@ -506,6 +582,9 @@ function draw(now) {
       drawArrowPose(x, y, wx, wy, wyaw, '#EC4899', `#${i + 1}`);
     }
     if (lastGoal) drawArrowPose(x, y, lastGoal[0], lastGoal[1], lastGoal[2], '#EC4899');
+    if (initialArrow && state?.ndt_health !== 'healthy') {
+      drawArrowPose(x, y, initialArrow[0], initialArrow[1], initialArrow[2], '#F59E0B', '初始');
+    }
     if (dragPose) drawArrowPose(x, y, dragPose[0], dragPose[1], dragPose[2], tool === 'initial' ? '#F59E0B' : '#EC4899');
     if (pose) drawWheelchair(x, y, pose[0], pose[1], pose[2]);
 
@@ -550,14 +629,7 @@ canvas.addEventListener('pointerup', event => {
   if (tool === 'view' || !current) return;
   const [wx, wy, wyaw] = current;
   if (tool === 'initial' && initialPosePub) {
-    const cov = new Array(36).fill(0);
-    cov[0] = 0.25; cov[7] = 0.25; cov[35] = 0.0685;
-    initialPosePub.publish({
-      header: { frame_id: 'map', stamp: ZERO_STAMP },
-      pose: { pose: { position: { x: wx, y: wy, z: 0 }, orientation: quatOf(wyaw) }, covariance: cov },
-    });
-    navStatusText = '初始位姿已发送';
-    byId('nav-status').textContent = navStatusText;
+    publishInitialPose(wx, wy, wyaw, 0.5, 0.26, '初始位姿已发送');
     setTool('view');
   } else if (tool === 'goal' && goalPub) {
     if (joyReleasePub && state?.environment?.joy_state === 'awaiting_start') joyReleasePub.publish({});
@@ -597,6 +669,13 @@ async function submit(action, options = {}) {
 for (const name of ['view', 'initial', 'goal', 'waypoints']) {
   byId('mode-' + name).onclick = () => setTool(name);
 }
+byId('mode-gnss').onclick = () => {
+  const seed = state?.gnss_seed;
+  if (seed?.status === 'ready' && Number.isFinite(seed.x) && Number.isFinite(seed.y) && Number.isFinite(seed.yaw)) {
+    publishInitialPose(seed.x, seed.y, seed.yaw, 2.0, 0.35, 'GNSS 初始位姿已发送');
+    setTool('view');
+  }
+};
 byId('center').onclick = () => { if (pose) center = pose.slice(0, 2); };
 byId('finish').onclick = () => submit('stop');
 byId('auth-nav').onclick = () => { if (joyReleasePub) joyReleasePub.publish({}); };

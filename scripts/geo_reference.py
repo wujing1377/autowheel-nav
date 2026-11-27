@@ -20,13 +20,17 @@ class GeoReference:
         altitude_km = fix.altitude / 1000 if math.isfinite(fix.altitude) else 0.0
         return self.model.calculate(fix.latitude, fix.longitude, altitude_km, year).d
 
-    def align(self, fix, magnetic_yaw, map_pose):
+    def true_yaw(self, fix, magnetic_yaw):
         declination = self.declination(fix)
         true_yaw = magnetic_yaw - self.mount_yaw - math.radians(declination)
         if self.north_reference:
             reference_declination = self.north_reference.get('north_declination_deg')
             delta = (reference_declination - declination) if reference_declination is not None else 0.
             true_yaw = math.pi / 2 + magnetic_yaw - self.north_reference['north_yaw_rad'] + math.radians(delta)
+        return true_yaw, declination
+
+    def align(self, fix, magnetic_yaw, map_pose):
+        true_yaw, declination = self.true_yaw(fix, magnetic_yaw)
         x, y, yaw = map_pose
         c, s = math.cos(yaw), math.sin(yaw)
         return {
@@ -37,6 +41,11 @@ class GeoReference:
             'antenna_x': self.antenna_x, 'antenna_y': self.antenna_y,
             'declination_deg': declination,
         }
+
+    def map_yaw(self, fix, magnetic_yaw, reference):
+        true_yaw, _ = self.true_yaw(fix, magnetic_yaw)
+        yaw = true_yaw - reference['yaw']
+        return math.atan2(math.sin(yaw), math.cos(yaw))
 
     @staticmethod
     def bearing(reference, map_yaw):
