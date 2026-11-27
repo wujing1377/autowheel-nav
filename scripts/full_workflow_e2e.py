@@ -165,7 +165,8 @@ def main():
             val = pred()
             if val:
                 return val
-        raise RuntimeError(f'Timeout ({timeout}s) waiting for: {label}')
+        msg = label() if callable(label) else label
+        raise RuntimeError(f'Timeout ({timeout}s) waiting for: {msg}')
 
     def get_status():
         code, body = http_json(base_url, '/workflow/status')
@@ -243,7 +244,7 @@ def main():
         assert st0['environment']['status'] == 'running' and st0['environment']['ready'], st0['environment']
         truth_ref = SimulationReference()
         wait_until(lambda: all(get_status()['telemetry']['sensors'].get(k, {}).get('online') for k in ('c16', 'imu', 'n10', 'n10_right', 'gnss')),
-                   25.0, 'all 5 simulated sensors online')
+                   25.0, lambda: f"all 5 simulated sensors online (got {get_status()['telemetry']['sensors']})")
         st0 = get_status()
         assert st0['telemetry']['base']['connected'] is True
         assert st0['telemetry']['base']['trim']['queried'] is True
