@@ -45,6 +45,8 @@ def http_json(base_url, path, payload=None, timeout=10.0):
             return resp.status, json.loads(resp.read().decode('utf-8'))
     except urllib.error.HTTPError as err:
         return err.code, json.loads(err.read().decode('utf-8'))
+    except (urllib.error.URLError, ConnectionError, TimeoutError, OSError) as err:
+        return 0, {'error': str(err)}
 
 
 def http_code(base_url, path):
@@ -57,6 +59,8 @@ def http_code(base_url, path):
             return resp.status
     except urllib.error.HTTPError as err:
         return err.code
+    except (urllib.error.URLError, ConnectionError, TimeoutError, OSError):
+        return 0
 
 
 def yaw_quat(yaw):
@@ -99,9 +103,11 @@ def main():
     base_url = f'http://127.0.0.1:{args.port}'
 
     dash_log = (out_dir / 'dashboard.log').open('w', encoding='utf-8')
+    dash_env = os.environ.copy()
+    dash_env['PYTHONUNBUFFERED'] = '1'
     dash = subprocess.Popen(
         ['bash', str(root / 'scripts/run_workflow_dashboard.sh'), '--sim', str(args.port), str(args.bridge_port)],
-        cwd=root, stdout=dash_log, stderr=subprocess.STDOUT, start_new_session=True,
+        cwd=root, env=dash_env, stdout=dash_log, stderr=subprocess.STDOUT, start_new_session=True,
     )
 
     rclpy.init()
