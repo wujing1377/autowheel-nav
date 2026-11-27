@@ -70,11 +70,11 @@ class Nav2Initializer(Node):
                 client.call_async(request)
 
     def check_navigation(self):
-        heartbeat = time.monotonic() - self.last_health < 2.5
+        heartbeat = time.monotonic() - self.last_health < 4.0
         try:
             tf = self.tf_buffer.lookup_transform('map', 'base_link', Time())
             age = (self.get_clock().now() - Time.from_msg(tf.header.stamp)).nanoseconds * 1e-9
-            pose_fresh = tf.header.stamp.sec + tf.header.stamp.nanosec > 0 and -0.10 <= age < 0.85
+            pose_fresh = tf.header.stamp.sec + tf.header.stamp.nanosec > 0 and -0.10 <= age < 2.0
         except TransformException:
             pose_fresh = False
         ready = heartbeat and self.health == 'healthy' and self.has_map and pose_fresh
