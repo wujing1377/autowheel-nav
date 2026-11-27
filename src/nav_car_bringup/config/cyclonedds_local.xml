@@ -6,7 +6,8 @@
         <NetworkInterface name="lo" priority="default" multicast="default" />
       </Interfaces>
       <AllowMulticast>false</AllowMulticast>
-      <MaxMessageSize>65500B</MaxMessageSize>
+      <!-- Keep UDP datagrams <= 1400B so WSL2/loopback stacks never silently drop BEST_EFFORT lidar frames -->
+      <MaxMessageSize>1400B</MaxMessageSize>
     </General>
     <Discovery>
       <ParticipantIndex>auto</ParticipantIndex>
