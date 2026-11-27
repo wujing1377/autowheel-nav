@@ -30,6 +30,7 @@ from rclpy.parameter import Parameter
 from rclpy.qos import DurabilityPolicy, QoSProfile, ReliabilityPolicy
 from std_msgs.msg import Bool, Empty, String
 
+sys.path.insert(0, str(Path(__file__).resolve().parent))
 from nav_car_control.drive_feedforward import DriveFeedforward
 from nav_car_control.xbox_gamepad import apply_deadzone, shape_curve
 from simulation_reference import SimulationReference
