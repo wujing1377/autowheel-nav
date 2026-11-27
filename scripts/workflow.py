@@ -895,9 +895,15 @@ class Workflow:
             return
         config = Path(get_package_share_directory('nav_car_gazebo')) / 'config/gui.config'
         env = role_env({**os.environ, 'ROS_LOG_DIR': str(self.world_dir / 'ros')}, 'background')
-        # WSL's D3D12 GUI context can crash independently from GPU LiDAR rendering.
+        # Use WSLg D3D12 hardware rendering when /dev/dxg is available; fall back to llvmpipe otherwise.
         if Path('/mnt/wslg').is_dir():
-            env.update(GALLIUM_DRIVER='llvmpipe', LIBGL_ALWAYS_SOFTWARE='1', LP_NUM_THREADS='2')
+            if Path('/dev/dxg').exists():
+                env.pop('LIBGL_ALWAYS_SOFTWARE', None)
+                env.setdefault('DISPLAY', ':0')
+                env['GALLIUM_DRIVER'] = 'd3d12'
+                env.setdefault('MESA_D3D12_DEFAULT_ADAPTER_NAME', 'NVIDIA')
+            else:
+                env.update(GALLIUM_DRIVER='llvmpipe', LIBGL_ALWAYS_SOFTWARE='1', LP_NUM_THREADS='2')
         elif os.environ.get('NAV_CAR_DESKTOP_SERVICE') == '1':
             desktop = subprocess.run(['systemctl', '--user', 'show-environment'],
                                      check=True, capture_output=True, text=True, timeout=3)
@@ -1129,14 +1135,28 @@ class Workflow:
         if self.hardware:
             self.start_hardware(hardware, environment)
         else:
-            headless = os.environ.get('NAV_CAR_DESKTOP_SERVICE') == '1' or not gui
-            if headless:
-                # Mesa d3d12 EGL PBuffer crashes Ogre2 headless rendering on WSL when renderD128 is restricted.
+            is_wsl = Path('/mnt/wslg').is_dir() or Path('/dev/dxg').exists()
+            has_wsl_d3d12 = is_wsl and Path('/dev/dxg').exists() and bool(
+                environment.get('DISPLAY') or Path('/mnt/wslg/.X11-unix/X0').exists())
+            has_native_dri = (not is_wsl) and os.access('/dev/dri/renderD128', os.R_OK | os.W_OK)
+            if has_wsl_d3d12:
+                # WSLg GLX over /dev/dxg + D3D12 runs Ogre2 hardware OpenGL 4.6 on the host GPU
+                # without /dev/dri/renderD128; omit --headless-rendering so Ogre2 selects GLX.
+                environment.pop('LIBGL_ALWAYS_SOFTWARE', None)
+                environment.setdefault('DISPLAY', ':0')
+                environment['GALLIUM_DRIVER'] = 'd3d12'
+                environment.setdefault('MESA_D3D12_DEFAULT_ADAPTER_NAME', 'NVIDIA')
+                gz_headless = False
+            elif has_native_dri:
+                environment.pop('LIBGL_ALWAYS_SOFTWARE', None)
+                gz_headless = os.environ.get('NAV_CAR_DESKTOP_SERVICE') == '1' or not gui
+            else:
                 environment.pop('GALLIUM_DRIVER', None)
                 environment['LIBGL_ALWAYS_SOFTWARE'] = '1'
                 environment['LP_NUM_THREADS'] = '4'
+                gz_headless = True
             environment.update(NAV_CAR_KINEMATIC='0', NAV_CAR_URDF_OUTPUT=str(self.world_dir / 'robot.urdf'),
-                NAV_CAR_GZ_HEADLESS='1' if headless else '0',
+                NAV_CAR_GZ_HEADLESS='1' if gz_headless else '0',
                 GZ_SIM_SYSTEM_PLUGIN_PATH=str(self.root / 'install/nav_car_gazebo/lib') + ':' +
                                         environment.get('GZ_SIM_SYSTEM_PLUGIN_PATH', ''))
             origin = self.SCENARIOS[scenario]['spawn']

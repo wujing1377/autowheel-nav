@@ -108,9 +108,11 @@ controller_server:
       vx_std: 0.28
       wz_max: 1.00
       wz_std: 0.50
-      ax_max: 0.75
-      ax_min: -1.00
-      az_max: 1.50
+      # Keep MPPI closed-loop step headroom above motor breakaway friction;
+      # open-loop velocity_smoother enforces the actual outdoor wheelchair accel limits.
+      ax_max: 2.50
+      ax_min: -2.50
+      az_max: 3.50
       temperature: 0.30
       gamma: 0.015
       transform_tolerance: 0.60
