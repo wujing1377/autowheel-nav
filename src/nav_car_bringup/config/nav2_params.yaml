@@ -53,10 +53,8 @@ bt_navigator:
       plugin: "nav2_bt_navigator::NavigateToPoseNavigator"
     navigate_through_poses:
       plugin: "nav2_bt_navigator::NavigateThroughPosesNavigator"
-    # 'default_nav_through_poses_bt_xml' and 'default_nav_to_pose_bt_xml' are use defaults:
-    # nav2_bt_navigator/navigate_to_pose_w_replanning_and_recovery.xml
-    # nav2_bt_navigator/navigate_through_poses_w_replanning_and_recovery.xml
-    # They can be set here or via a RewrittenYaml remap from a parent launch file to Nav2.
+    default_nav_to_pose_bt_xml: "/opt/ros/jazzy/share/nav2_bt_navigator/behavior_trees/navigate_w_recovery_and_replanning_only_if_path_becomes_invalid.xml"
+    # 'default_nav_through_poses_bt_xml' uses Jazzy default (0.333 Hz + RemovePassedGoals).
 
     # plugin_lib_names is used to add custom BT plugins to the executor (vector of strings).
     # Built-in plugins are added automatically
@@ -108,11 +106,11 @@ controller_server:
       vx_max: 0.50
       vx_min: -0.20
       vx_std: 0.28
-      wz_max: 1.20
-      wz_std: 0.60
-      ax_max: 2.50
-      ax_min: -2.50
-      az_max: 4.50
+      wz_max: 1.00
+      wz_std: 0.50
+      ax_max: 0.75
+      ax_min: -1.00
+      az_max: 1.50
       temperature: 0.30
       gamma: 0.015
       transform_tolerance: 0.60
@@ -183,7 +181,7 @@ controller_server:
 local_costmap:
   local_costmap:
     ros__parameters:
-      update_frequency: 8.0
+      update_frequency: 5.0
       publish_frequency: 2.0
       global_frame: odom
       robot_base_frame: base_link
@@ -398,10 +396,10 @@ velocity_smoother:
     stamp_smoothed_velocity_with_smoothing_time: False
     scale_velocities: True
     feedback: "OPEN_LOOP"
-    max_velocity: [4.0, 0.0, 1.2]
-    min_velocity: [-4.0, 0.0, -1.2]
-    max_accel: [0.8, 0.0, 1.5]
-    max_decel: [-1.0, 0.0, -3.0]
+    max_velocity: [1.2, 0.0, 1.0]
+    min_velocity: [-0.25, 0.0, -1.0]
+    max_accel: [0.75, 0.0, 1.5]
+    max_decel: [-1.0, 0.0, -2.5]
     odom_topic: "odom"
     odom_duration: 0.1
     deadband_velocity: [0.0, 0.0, 0.0]

@@ -16,6 +16,8 @@ let stopFrontM = 0.88;
 let inflationRadius = 0.50;
 let center = [0, 0];
 let centeredOnce = false;
+let centeredOnMap = false;
+const ZERO_STAMP = { sec: 0, nanosec: 0 };
 let ppm = 32;
 let tool = 'view';
 let drag = null;
@@ -78,11 +80,6 @@ function yawOf(q) {
 
 function quatOf(yaw) {
   return { x: 0, y: 0, z: Math.sin(yaw / 2), w: Math.cos(yaw / 2) };
-}
-
-function stampNow() {
-  const now = Date.now();
-  return { sec: Math.floor(now / 1000), nanosec: (now % 1000) * 1000000 };
 }
 
 function syncSpeedUi(val) {
@@ -166,6 +163,16 @@ async function fetchGridLayer() {
     img.onload = () => {
       URL.revokeObjectURL(blobUrl);
       mapLayer = { etag: res.headers.get('ETag') || '', info, img };
+      if (!centeredOnce && !centeredOnMap && !pose && info?.origin?.position) {
+        const yaw = yawOf(info.origin.orientation);
+        const cx = info.width * info.resolution * 0.5;
+        const cy = info.height * info.resolution * 0.5;
+        center = [
+          info.origin.position.x + Math.cos(yaw) * cx - Math.sin(yaw) * cy,
+          info.origin.position.y + Math.sin(yaw) * cx + Math.cos(yaw) * cy,
+        ];
+        centeredOnMap = true;
+      }
     };
     img.src = blobUrl;
   } catch (_err) {}
@@ -223,6 +230,8 @@ function update(next) {
     costmapLayer = { info: null, img: null };
     globalPlan = [];
     localPlan = [];
+    centeredOnce = false;
+    centeredOnMap = false;
   }
   byId('session-title').textContent = mapping ? '点云建图' : '自主导航';
   byId('mode-initial').hidden = mapping;
@@ -288,6 +297,7 @@ function update(next) {
 
   if (state.error) showMessage(state.error, true);
   else if (state.busy) showMessage('处理中…');
+  else if (!mapping && state.ndt_health === 'waiting') showMessage('等待初始位姿：请点击「初始位姿」并在地图上拖拽朝向');
   else if (state.saved && mapping) showMessage(`已保存：${state.saved_map}`);
   else showMessage('');
 }
@@ -543,7 +553,7 @@ canvas.addEventListener('pointerup', event => {
     const cov = new Array(36).fill(0);
     cov[0] = 0.25; cov[7] = 0.25; cov[35] = 0.0685;
     initialPosePub.publish({
-      header: { frame_id: 'map', stamp: stampNow() },
+      header: { frame_id: 'map', stamp: ZERO_STAMP },
       pose: { pose: { position: { x: wx, y: wy, z: 0 }, orientation: quatOf(wyaw) }, covariance: cov },
     });
     navStatusText = '初始位姿已发送';
@@ -551,9 +561,11 @@ canvas.addEventListener('pointerup', event => {
     setTool('view');
   } else if (tool === 'goal' && goalPub) {
     if (joyReleasePub && state?.environment?.joy_state === 'awaiting_start') joyReleasePub.publish({});
+    waypoints.length = 0;
+    updateWaypointUi();
     lastGoal = [wx, wy, wyaw];
     goalPub.publish({
-      header: { frame_id: 'map', stamp: stampNow() },
+      header: { frame_id: 'map', stamp: ZERO_STAMP },
       pose: { position: { x: wx, y: wy, z: 0 }, orientation: quatOf(wyaw) },
     });
     setTool('view');
@@ -620,11 +632,11 @@ document.querySelectorAll('.preset-btn').forEach(btn => {
 byId('send-waypoints').onclick = () => {
   if (!waypointsPub || !waypoints.length) return;
   if (joyReleasePub && state?.environment?.joy_state === 'awaiting_start') joyReleasePub.publish({});
-  const stamp = stampNow();
+  lastGoal = null;
   waypointsPub.publish({
-    header: { frame_id: 'map', stamp },
+    header: { frame_id: 'map', stamp: ZERO_STAMP },
     poses: waypoints.map(([wx, wy, wyaw]) => ({
-      header: { frame_id: 'map', stamp },
+      header: { frame_id: 'map', stamp: ZERO_STAMP },
       pose: { position: { x: wx, y: wy, z: 0 }, orientation: quatOf(wyaw) },
     })),
   });

@@ -19,6 +19,9 @@ class WebNavigation(Node):
         self.status_pub = self.create_publisher(String, '/web/navigation_status', 10)
         self.active_pub = self.create_publisher(Bool, '/web/navigation_active', 10)
         self.goal_handle = None
+        self.active_client = None
+        self.active_seq = 0
+        self.queued_goal = None
         self.pending = False
         self.cancel_pending = False
         self.localization_interrupted = False
@@ -46,7 +49,7 @@ class WebNavigation(Node):
         self.publish_status('待命')
 
     def publish_activity(self):
-        self.active_pub.publish(Bool(data=self.pending or self.goal_handle is not None))
+        self.active_pub.publish(Bool(data=self.pending or self.goal_handle is not None or self.queued_goal is not None))
 
     def on_ready(self, message):
         self.navigation_ready = message.data
@@ -70,7 +73,9 @@ class WebNavigation(Node):
         return (0 <= col < info.width and 0 <= row < info.height
                 and self.grid.data[row * info.width + col] == 0)
 
-    def cancel_active(self):
+    def cancel_active(self, clear_queue=True):
+        if clear_queue:
+            self.queued_goal = None
         if self.goal_handle is not None:
             self.goal_handle.cancel_goal_async()
         if self.pending:
@@ -127,6 +132,31 @@ class WebNavigation(Node):
         goal.poses = path.poses
         self.send_goal(self.client, goal)
 
+    def _dispatch_goal(self, client, goal, preempting=False):
+        self.active_seq += 1
+        seq = self.active_seq
+        self.active_client = client
+        self.pending = True
+        self.cancel_pending = False
+        self.localization_interrupted = False
+        self.last_feedback_ns = 0
+        self.publish_status('正在重新规划目标' if preempting else '正在提交导航目标')
+        future = client.send_goal_async(goal, feedback_callback=lambda msg, s=seq: self.feedback(msg, s))
+        future.add_done_callback(lambda fut, s=seq: self.goal_response(fut, s))
+
+    def _flush_queued_goal(self):
+        if self.queued_goal is None:
+            return False
+        next_client, next_goal = self.queued_goal
+        self.queued_goal = None
+        if self.manual or self.stop_latched or self.health != 'healthy':
+            return False
+        if not self.navigation_ready or not next_client.server_is_ready():
+            self.publish_status('Nav2 尚未激活，请稍后再试')
+            return False
+        self._dispatch_goal(next_client, next_goal, preempting=True)
+        return True
+
     def send_goal(self, client, goal):
         if self.manual or self.stop_latched:
             self.publish_status('请先退出手动驾驶并解除急停')
@@ -138,47 +168,64 @@ class WebNavigation(Node):
         if self.health != 'healthy':
             self.publish_status('定位尚未就绪，未执行导航')
             return
-        if self.goal_handle is not None or self.pending:
-            self.publish_status('已有导航任务，请先取消')
-            return
         if not self.navigation_ready or not client.server_is_ready():
             self.publish_status('Nav2 尚未激活，请稍后再试')
             return
-        self.pending = True
-        self.cancel_pending = False
-        self.localization_interrupted = False
-        self.last_feedback_ns = 0
-        self.publish_status('正在提交导航目标')
-        future = client.send_goal_async(goal, feedback_callback=self.feedback)
-        future.add_done_callback(self.goal_response)
+        if self.goal_handle is not None or self.pending:
+            # Same action server supports seamless Nav2 goal preemption without stopping.
+            if not self.pending and self.active_client is client:
+                self.queued_goal = None
+                self._dispatch_goal(client, goal, preempting=True)
+                return
+            # Cross-action switch (single goal <-> waypoints) or in-flight submission: cancel then dispatch.
+            self.queued_goal = (client, goal)
+            self.publish_status('正在切换导航目标')
+            self.cancel_active(clear_queue=False)
+            return
+        self._dispatch_goal(client, goal)
 
-    def goal_response(self, future):
+    def goal_response(self, future, seq):
+        if seq != self.active_seq:
+            return
         self.pending = False
         try:
-            self.goal_handle = future.result()
+            handle = future.result()
         except Exception as exc:
-            self.publish_status('提交目标失败: %s' % exc)
-            return
-        if not self.goal_handle.accepted:
             self.goal_handle = None
-            self.publish_status('导航目标被拒绝')
+            self.active_client = None
+            self.publish_status('提交目标失败: %s' % exc)
+            self._flush_queued_goal()
             return
+        if not handle.accepted:
+            self.goal_handle = None
+            self.active_client = None
+            self.publish_status('导航目标被拒绝')
+            self._flush_queued_goal()
+            return
+        self.goal_handle = handle
         if self.cancel_pending:
             self.goal_handle.cancel_goal_async()
         else:
             self.publish_status('导航中')
         result = self.goal_handle.get_result_async()
-        result.add_done_callback(self.finished)
+        result.add_done_callback(lambda fut, s=seq: self.finished(fut, s))
 
-    def feedback(self, msg):
+    def feedback(self, msg, seq):
+        if seq != self.active_seq:
+            return
         now_ns = self.get_clock().now().nanoseconds
         if now_ns - self.last_feedback_ns < 1_000_000_000:
             return
         self.last_feedback_ns = now_ns
         self.publish_status('导航中，剩余 %.2f m' % msg.feedback.distance_remaining)
 
-    def finished(self, future):
+    def finished(self, future, seq):
+        if seq != self.active_seq:
+            return
         self.goal_handle = None
+        self.active_client = None
+        if self._flush_queued_goal():
+            return
         try:
             result = future.result()
             labels = {4: '已到达目标', 5: '导航已取消', 6: '导航失败'}
