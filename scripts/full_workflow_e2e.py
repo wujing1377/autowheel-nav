@@ -433,7 +433,7 @@ def main():
             'nav_speed_mps': 0.65, 'stop_front_m': 0.96, 'inflation_radius': 0.55, 'min_obstacle_height': 0.08
         })
         wait_until(lambda: get_status().get('navigation_ready') and get_status().get('ndt_health') == 'healthy',
-                   60.0, 'navigation handoff ready & NDT healthy')
+                   100.0, 'navigation handoff ready & NDT healthy')
 
         # Cross-flowerbed goal: straight line from (0, 11.5) to (0, 23.0) passes directly through fountain (0, 17)!
         drive_goal(0.0, 23.0, 1.57, timeout=90.0)

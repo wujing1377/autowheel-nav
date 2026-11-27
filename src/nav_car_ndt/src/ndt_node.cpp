@@ -617,6 +617,7 @@ private:
     const rclcpp::Time & stamp, double gx, double gy, double gyaw,
     double rx, double ry, double ryaw, bool accepted)
   {
+    if (debug_pub_->get_subscription_count() == 0) { return; }
     visualization_msgs::msg::MarkerArray array;
     array.markers.push_back(pose_marker("initial_guess", 0, gx, gy, gyaw,
       0.15F, 0.55F, 1.0F, 0.9F, 1.0, stamp));
@@ -650,6 +651,7 @@ private:
 
   void publish_quality_point(double x, double y, double score, const rclcpp::Time & stamp)
   {
+    if (quality_pub_->get_subscription_count() == 0) { return; }
     if (have_quality_last_ && std::hypot(x - quality_x_, y - quality_y_) < 2.0) {
       geometry_msgs::msg::Point first;
       first.x = quality_x_;
@@ -808,6 +810,7 @@ private:
   void publish_candidates(const rclcpp::Time & stamp, bool relocalizing,
     const std::vector<AlignmentCandidate> & candidates, int best_index)
   {
+    if (candidates_pub_->get_subscription_count() == 0) { return; }
     visualization_msgs::msg::MarkerArray candidate_markers;
     for (size_t i = 0; i < candidates.size(); ++i) {
       const auto & candidate = candidates[i];
