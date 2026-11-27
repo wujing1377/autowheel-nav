@@ -28,6 +28,7 @@
   ros_type_name: sensor_msgs/msg/PointCloud2
   gz_type_name: gz.msgs.PointCloudPacked
   direction: GZ_TO_ROS
+  qos_profile: SENSOR_DATA
   frame_id: lidar_16_link
 
 - ros_topic_name: /scan_left
@@ -35,6 +36,7 @@
   ros_type_name: sensor_msgs/msg/LaserScan
   gz_type_name: gz.msgs.LaserScan
   direction: GZ_TO_ROS
+  qos_profile: SENSOR_DATA
   frame_id: scan_left_link
 
 - ros_topic_name: /scan_right
@@ -42,6 +44,7 @@
   ros_type_name: sensor_msgs/msg/LaserScan
   gz_type_name: gz.msgs.LaserScan
   direction: GZ_TO_ROS
+  qos_profile: SENSOR_DATA
   frame_id: scan_right_link
 
 - ros_topic_name: /fk_cmd
