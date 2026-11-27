@@ -3,6 +3,8 @@ import { updateTelemetry } from './telemetry.js';
 
 const canvas = byId('map');
 const ctx = canvas.getContext('2d');
+const costMaskCanvas = document.createElement('canvas');
+const costMaskCtx = costMaskCanvas.getContext('2d');
 const layers = {};
 const waypoints = [];
 let state;
@@ -12,7 +14,6 @@ let requested = false;
 let currentSession = '';
 let stopFrontM = 0.88;
 let inflationRadius = 0.50;
-let minObsHeight = 0.08;
 let center = [0, 0];
 let centeredOnce = false;
 let ppm = 32;
@@ -100,16 +101,6 @@ function syncSafetyUi(settings = {}) {
   if (settings.inflation_radius !== undefined) {
     inflationRadius = Math.max(0.25, Math.min(1.20, Number(settings.inflation_radius) || 0.50));
   }
-  if (settings.min_obstacle_height !== undefined) {
-    minObsHeight = Math.max(0.02, Math.min(0.40, Number(settings.min_obstacle_height) || 0.08));
-  }
-  byId('stop-front').value = stopFrontM.toFixed(2);
-  const netBuffer = Math.max(0, stopFrontM - 0.78);
-  byId('stop-front-val').innerHTML = `${stopFrontM.toFixed(2)} m<span class="safety-sub">+${netBuffer.toFixed(2)} m</span>`;
-  byId('inflation-radius').value = inflationRadius.toFixed(2);
-  byId('inflation-val').textContent = `${inflationRadius.toFixed(2)} m`;
-  byId('min-obs-height').value = minObsHeight.toFixed(2);
-  byId('min-obs-val').textContent = `${minObsHeight.toFixed(2)} m`;
 }
 
 function connect(port) {
@@ -282,9 +273,6 @@ function update(next) {
   const navControlsDisabled = locked || !state.navigation_ready;
   byId('finish').disabled = locked;
   byId('nav-speed').disabled = navControlsDisabled;
-  byId('stop-front').disabled = navControlsDisabled;
-  byId('inflation-radius').disabled = navControlsDisabled;
-  byId('min-obs-height').disabled = navControlsDisabled;
   document.querySelectorAll('.preset-btn').forEach(b => { b.disabled = navControlsDisabled; });
   byId('save-map').disabled = locked;
   byId('handoff-nav').hidden = !mapping || !state.saved;
@@ -312,6 +300,39 @@ function drawGridLayer(layer, x, y, alpha = 1.0) {
   ctx.translate(x(origin.position.x), y(origin.position.y));
   ctx.rotate(-yaw);
   ctx.drawImage(layer.img, 0, -h * res * ppm, w * res * ppm, h * res * ppm);
+  ctx.restore();
+}
+
+function drawCostmapLayer(layer, x, y, alpha = 0.85) {
+  if (!layer.img || !layer.info) return;
+  const { resolution: res, width: w, height: h, origin } = layer.info;
+  const pw = Math.max(1, Math.round(w * res * ppm));
+  const ph = Math.max(1, Math.round(h * res * ppm));
+  if (costMaskCanvas.width !== pw || costMaskCanvas.height !== ph) {
+    costMaskCanvas.width = pw;
+    costMaskCanvas.height = ph;
+  }
+  costMaskCtx.save();
+  costMaskCtx.globalCompositeOperation = 'source-over';
+  costMaskCtx.clearRect(0, 0, pw, ph);
+  costMaskCtx.imageSmoothingEnabled = false;
+  costMaskCtx.drawImage(layer.img, 0, 0, pw, ph);
+  costMaskCtx.globalCompositeOperation = 'destination-in';
+  const r = Math.min(pw, ph) * 0.5;
+  const grad = costMaskCtx.createRadialGradient(pw * 0.5, ph * 0.5, r * 0.62, pw * 0.5, ph * 0.5, r * 0.98);
+  grad.addColorStop(0.0, 'rgba(0, 0, 0, 1)');
+  grad.addColorStop(0.65, 'rgba(0, 0, 0, 0.72)');
+  grad.addColorStop(1.0, 'rgba(0, 0, 0, 0)');
+  costMaskCtx.fillStyle = grad;
+  costMaskCtx.fillRect(0, 0, pw, ph);
+  costMaskCtx.restore();
+
+  const yaw = yawOf(origin.orientation);
+  ctx.save();
+  ctx.globalAlpha = alpha;
+  ctx.translate(x(origin.position.x), y(origin.position.y));
+  ctx.rotate(-yaw);
+  ctx.drawImage(costMaskCanvas, 0, -ph, pw, ph);
   ctx.restore();
 }
 
@@ -431,8 +452,7 @@ function draw(now) {
     const x = m => width / 2 + (m - center[0]) * ppm;
     const y = m => height / 2 - (m - center[1]) * ppm;
 
-    if (byId('show-grid').checked) drawGridLayer(mapLayer, x, y, 0.92);
-    if (byId('show-costmap').checked) drawGridLayer(costmapLayer, x, y, 0.42);
+    if (byId('show-grid').checked) drawGridLayer(mapLayer, x, y, 0.94);
 
     ctx.strokeStyle = 'rgba(255, 255, 255, 0.032)';
     ctx.lineWidth = 1;
@@ -453,24 +473,25 @@ function draw(now) {
       const pts = stream[1];
       for (let i = 0; i < pts.length; i += 2) ctx.fillRect(x(pts[i]) - size / 2, y(pts[i + 1]) - size / 2, size, size);
     }
-    if (byId('show-ndt-map')?.checked) points('ndt_map', 'rgba(148, 163, 184, 0.45)', 1.6, true);
+    if (byId('show-ndt-map')?.checked) points('ndt_map', 'rgba(148, 163, 184, 0.36)', 1.5, true);
+    if (byId('show-costmap').checked) drawCostmapLayer(costmapLayer, x, y, 0.88);
     if (byId('show-scans').checked) {
-      points('obstacle3d', 'rgba(56, 189, 248, 0.55)', 2.0);
-      points('scan_left', '#F59E0B', 2.3);
-      points('scan_right', '#A78BFA', 2.3);
-      points('scan_nav', '#F472B6', 2.5);
+      points('obstacle3d', 'rgba(34, 211, 238, 0.62)', 2.0);
+      points('scan_left', '#FB923C', 2.2);
+      points('scan_right', '#A78BFA', 2.2);
+      points('scan_nav', 'rgba(103, 232, 249, 0.78)', 2.3);
     }
-    if (byId('show-path').checked) drawPolyline(trajectory, x, y, 'rgba(52, 211, 153, 0.65)', 1.8);
+    if (byId('show-path').checked) drawPolyline(trajectory, x, y, 'rgba(16, 185, 129, 0.72)', 1.8);
     if (byId('show-plan').checked) {
       drawPolyline(globalPlan, x, y, '#38BDF8', 2.8, [7, 5]);
-      drawPolyline(localPlan, x, y, '#F59E0B', 2.4);
+      drawPolyline(localPlan, x, y, '#FACC15', 2.4);
     }
     for (let i = 0; i < waypoints.length; i++) {
       const [wx, wy, wyaw] = waypoints[i];
-      drawArrowPose(x, y, wx, wy, wyaw, '#38BDF8', `#${i + 1}`);
+      drawArrowPose(x, y, wx, wy, wyaw, '#EC4899', `#${i + 1}`);
     }
-    if (lastGoal) drawArrowPose(x, y, lastGoal[0], lastGoal[1], lastGoal[2], '#38BDF8');
-    if (dragPose) drawArrowPose(x, y, dragPose[0], dragPose[1], dragPose[2], tool === 'initial' ? '#F59E0B' : '#38BDF8');
+    if (lastGoal) drawArrowPose(x, y, lastGoal[0], lastGoal[1], lastGoal[2], '#EC4899');
+    if (dragPose) drawArrowPose(x, y, dragPose[0], dragPose[1], dragPose[2], tool === 'initial' ? '#F59E0B' : '#EC4899');
     if (pose) drawWheelchair(x, y, pose[0], pose[1], pose[2]);
 
     byId('scale-bar').style.width = Math.min(84, Math.max(24, step * ppm)) + 'px';
@@ -574,9 +595,6 @@ byId('release-estop').onclick = () => {
 function currentNavSettings() {
   return {
     nav_speed_mps: Number(byId('nav-speed').value) || 0.50,
-    stop_front_m: Number(byId('stop-front').value) || 0.88,
-    inflation_radius: Number(byId('inflation-radius').value) || 0.50,
-    min_obstacle_height: Number(byId('min-obs-height').value) || 0.08,
   };
 }
 
@@ -593,18 +611,6 @@ document.querySelectorAll('.preset-btn').forEach(btn => {
     submit('set_navigation_speed', { settings: { nav_speed_mps: v } });
   });
 });
-for (const [id, key] of [
-  ['stop-front', 'stop_front_m'],
-  ['inflation-radius', 'inflation_radius'],
-  ['min-obs-height', 'min_obstacle_height'],
-]) {
-  byId(id).addEventListener('input', ev => syncSafetyUi({ [key]: Number(ev.target.value) }));
-  byId(id).addEventListener('change', ev => {
-    const v = Number(ev.target.value);
-    syncSafetyUi({ [key]: v });
-    submit('set_navigation_speed', { settings: { [key]: v } });
-  });
-}
 
 byId('send-waypoints').onclick = () => {
   if (!waypointsPub || !waypoints.length) return;

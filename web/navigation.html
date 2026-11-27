@@ -77,15 +77,15 @@
       <canvas id="map" aria-label="栅格地图、路径规划与实时扫描"></canvas>
 
       <div class="vp-top-left">
-        <label class="layer-chip glass"><input type="checkbox" id="show-grid" checked><span class="sw" style="background:#CBD5E1"></span>栅格地图</label>
-        <label class="layer-chip glass"><input type="checkbox" id="show-ndt-map" checked><span class="sw" style="background:#94A3B8"></span>3D 点云地图</label>
-        <label class="layer-chip glass"><input type="checkbox" id="show-costmap" checked><span class="sw" style="background:#EF4444"></span>代价地图</label>
-        <label class="layer-chip glass"><input type="checkbox" id="show-plan" checked><span class="sw" style="background:#38BDF8"></span>全局/<span class="sw" style="background:#F59E0B"></span>局部路径</label>
-        <label class="layer-chip glass"><input type="checkbox" id="show-scans" checked><span class="sw" style="background:#F59E0B"></span><span class="sw" style="background:#A78BFA"></span>实时扫描</label>
-        <label class="layer-chip glass"><input type="checkbox" id="show-path" checked><span class="sw" style="background:#34D399"></span>行驶轨迹</label>
-        <label class="layer-chip glass"><input type="checkbox" id="show-safety" checked><span class="sw" style="background:rgba(239,68,68,0.22);border:1.5px dashed #EF4444"></span>停障/<span class="sw" style="background:transparent;border:1.5px dashed #F59E0B"></span>膨胀区</label>
+        <label class="layer-chip glass"><input type="checkbox" id="show-grid" checked><span class="sw" style="background:#64748B"></span>栅格地图</label>
+        <label class="layer-chip glass"><input type="checkbox" id="show-ndt-map" checked><span class="sw" style="background:#94A3B8;opacity:0.75"></span>3D 点云地图</label>
+        <label class="layer-chip glass"><input type="checkbox" id="show-costmap" checked><span class="sw" style="background:linear-gradient(135deg,#F59E0B,#EF4444);border-radius:99px"></span>局部代价</label>
+        <label class="layer-chip glass"><input type="checkbox" id="show-path" checked><span class="sw" style="background:#10B981"></span>行驶轨迹</label>
+        <label class="layer-chip glass"><input type="checkbox" id="show-plan" checked><span class="sw" style="background:#38BDF8"></span>全局/<span class="sw" style="background:#FACC15"></span>局部路径</label>
+        <label class="layer-chip glass"><input type="checkbox" id="show-scans" checked><span class="sw" style="background:#22D3EE"></span>3D/<span class="sw" style="background:#FB923C"></span><span class="sw" style="background:#A78BFA"></span>2D 扫描</label>
+        <label class="layer-chip glass"><input type="checkbox" id="show-safety" checked><span class="sw" style="background:rgba(239,68,68,0.20);border:1.5px dashed #EF4444"></span>停障/<span class="sw" style="background:transparent;border:1.5px dashed #F59E0B"></span>膨胀区</label>
         <span class="layer-chip glass" style="cursor:default;color:var(--text-secondary)"><span class="sw" style="background:#0F172A;border:1.5px solid #34D399;opacity:1"></span>车体</span>
-        <span class="layer-chip glass" style="cursor:default;color:var(--text-secondary)"><span class="sw" style="background:#F472B6;border-radius:99px;opacity:1"></span>目标点</span>
+        <span class="layer-chip glass" style="cursor:default;color:var(--text-secondary)"><span class="sw" style="background:#EC4899;border-radius:99px;opacity:1"></span>目标点</span>
       </div>
 
       <div class="vp-bottom-left">
@@ -141,33 +141,6 @@
               <button type="button" class="preset-btn active" data-speed="0.50">0.50</button>
               <button type="button" class="preset-btn" data-speed="0.70">0.70</button>
               <button type="button" class="preset-btn" data-speed="1.00">1.00</button>
-            </div>
-          </div>
-
-          <div class="safety-card">
-            <div class="sec-head" style="margin-bottom:0">
-              <span class="sec-title">避障参数 · MPPI</span>
-            </div>
-            <div class="safety-item">
-              <div class="safety-row">
-                <span>前向停障</span>
-                <strong id="stop-front-val" class="mono">0.88 m<span class="safety-sub">+0.10 m</span></strong>
-              </div>
-              <input id="stop-front" class="speed-slider" type="range" min="0.80" max="1.50" step="0.02" value="0.88" aria-label="前向停障">
-            </div>
-            <div class="safety-item">
-              <div class="safety-row">
-                <span>膨胀半径</span>
-                <strong id="inflation-val" class="mono">0.50 m</strong>
-              </div>
-              <input id="inflation-radius" class="speed-slider" type="range" min="0.25" max="1.20" step="0.05" value="0.50" aria-label="膨胀半径">
-            </div>
-            <div class="safety-item">
-              <div class="safety-row">
-                <span>最小障碍高</span>
-                <strong id="min-obs-val" class="mono">0.08 m</strong>
-              </div>
-              <input id="min-obs-height" class="speed-slider" type="range" min="0.02" max="0.40" step="0.02" value="0.08" aria-label="最小障碍高">
             </div>
           </div>
 

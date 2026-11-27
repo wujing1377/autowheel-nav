@@ -282,13 +282,32 @@ def map_png(msg, costmap=False):
     width = msg.info.width
     height = msg.info.height
     grid = np.asarray(msg.data, dtype=np.int8).reshape((height, width))[::-1]
-    buf = np.empty((height, width + 1), dtype=np.uint8)
-    buf[:, 0] = 0
     if costmap:
-        buf[:, 1:] = np.where(grid < 0, 0, grid).astype(np.uint8)
+        rgba = np.zeros((height, width, 4), dtype=np.uint8)
+        cost = grid.astype(np.int16)
+        inf_mask = (cost > 0) & (cost < 99)
+        if np.any(inf_mask):
+            t = cost[inf_mask].astype(np.float32) / 98.0
+            rgba[inf_mask, 0] = (245.0 + 4.0 * t).astype(np.uint8)
+            rgba[inf_mask, 1] = (180.0 - 95.0 * t).astype(np.uint8)
+            rgba[inf_mask, 2] = (24.0 + 18.0 * t).astype(np.uint8)
+            rgba[inf_mask, 3] = (26.0 + 144.0 * (t ** 0.85)).astype(np.uint8)
+        ins_mask = cost == 99
+        if np.any(ins_mask):
+            rgba[ins_mask] = (239, 68, 68, 190)
+        lethal_mask = cost >= 100
+        if np.any(lethal_mask):
+            rgba[lethal_mask] = (244, 63, 94, 225)
+        raw = rgba.reshape((height, width * 4))
+        buf = np.empty((height, width * 4 + 1), dtype=np.uint8)
+        buf[:, 0] = 0
+        buf[:, 1:] = raw
+        ihdr = struct.pack('>IIBBBBB', width, height, 8, 6, 0, 0, 0)
     else:
-        buf[:, 1:] = np.where(grid == 0, 40, np.where(grid > 0, 140, 13)).astype(np.uint8)
-    ihdr = struct.pack('>IIBBBBB', width, height, 8, 0, 0, 0, 0)
+        buf = np.empty((height, width + 1), dtype=np.uint8)
+        buf[:, 0] = 0
+        buf[:, 1:] = np.where(grid == 0, 34, np.where(grid > 0, 148, 13)).astype(np.uint8)
+        ihdr = struct.pack('>IIBBBBB', width, height, 8, 0, 0, 0, 0)
     return (b'\x89PNG\r\n\x1a\n' + png_chunk(b'IHDR', ihdr) +
             png_chunk(b'IDAT', zlib.compress(buf.tobytes(), 1)) + png_chunk(b'IEND', b''))
 
