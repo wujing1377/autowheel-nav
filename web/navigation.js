@@ -9,8 +9,7 @@ let state;
 let pose;
 let ros;
 let requested = false;
-let speedLoaded = false;
-let safetyLoaded = false;
+let currentSession = '';
 let stopFrontM = 0.88;
 let inflationRadius = 0.50;
 let minObsHeight = 0.08;
@@ -227,6 +226,13 @@ function update(next) {
   connect(state.environment.links[state.environment.kind][1]);
 
   const mapping = state.module === 'mapping';
+  if (state.session && state.session !== currentSession) {
+    currentSession = state.session;
+    mapLayer = { etag: '', info: null, img: null };
+    costmapLayer = { info: null, img: null };
+    globalPlan = [];
+    localPlan = [];
+  }
   byId('session-title').textContent = mapping ? '点云建图' : '自主导航';
   byId('mode-initial').hidden = mapping;
   if (mapping && tool === 'initial') setTool('view');
@@ -266,13 +272,10 @@ function update(next) {
   byId('nav-ready-dot').className = 'dot ' + (state.navigation_ready ? 'ok' : 'warn');
   updateTelemetry(state);
 
-  if (!speedLoaded && state.settings?.nav_speed_mps) {
-    syncSpeedUi(state.settings.nav_speed_mps);
-    speedLoaded = true;
-  }
-  if (!safetyLoaded && state.settings) {
+  const editingRange = document.activeElement?.type === 'range';
+  if (!requested && !state.busy && !editingRange && state.settings) {
+    if (state.settings.nav_speed_mps) syncSpeedUi(state.settings.nav_speed_mps);
     syncSafetyUi(state.settings);
-    safetyLoaded = true;
   }
 
   const locked = state.busy || requested;

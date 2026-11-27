@@ -108,7 +108,7 @@ function update(next) {
     location.replace('/setup.html');
     return;
   }
-  connect(state.environment.links.hardware[1]);
+  connect(state.environment.links[state.environment.kind][1]);
   const rawPose = state.fused_pose || state.drive_calibration?.pose;
   const valid = Boolean(rawPose && (state.pose_fresh || state.drive_calibration?.pose));
   if (valid) {

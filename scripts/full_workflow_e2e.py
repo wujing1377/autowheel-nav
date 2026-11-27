@@ -80,11 +80,37 @@ def check_reverse_steering_alignment():
 
 def main():
     parser = argparse.ArgumentParser(description='Full wheelchair simulation workflow E2E')
-    parser.add_argument('--port', type=int, default=18080)
-    parser.add_argument('--bridge-port', type=int, default=19090)
+    parser.add_argument('--port', type=int, default=None)
+    parser.add_argument('--bridge-port', type=int, default=None)
     parser.add_argument('--output', type=Path)
     parser.add_argument('--skip-calibration', action='store_true')
+    parser.add_argument('--gui', action='store_true', help='Open Gazebo 3D GUI window during E2E')
+    parser.add_argument('--watch', action='store_true', help='Interactive watch mode: port 8080/9090 + Gazebo GUI + stage pauses + keep-alive')
+    parser.add_argument('--keep-alive', action='store_true', help='Keep Web UI and Gazebo open after E2E passes until Ctrl+C')
+    parser.add_argument('--start-delay', type=float, default=None, help='Seconds to wait after environment startup before Stage 1')
+    parser.add_argument('--step-delay', type=float, default=None, help='Seconds to pause between major stages')
     args = parser.parse_args()
+
+    if args.watch:
+        args.gui = True
+        args.keep_alive = True
+        if args.port is None:
+            args.port = 8080
+        if args.bridge_port is None:
+            args.bridge_port = 9090
+        if args.start_delay is None:
+            args.start_delay = 6.0
+        if args.step_delay is None:
+            args.step_delay = 2.5
+    else:
+        if args.port is None:
+            args.port = 18080
+        if args.bridge_port is None:
+            args.bridge_port = 19090
+        if args.start_delay is None:
+            args.start_delay = 0.0
+        if args.step_delay is None:
+            args.step_delay = 0.0
 
     root = Path(__file__).resolve().parents[1]
     if not os.environ.get('ROS_DOMAIN_ID'):
@@ -259,7 +285,9 @@ def main():
 
         st0 = get_status()
         assert st0['environment']['kind'] == 'simulation', f'expected simulation workbench, got {st0["environment"]["kind"]}'
-        st0 = act('start_environment', scenario='campus', gui=False)
+        if args.gui or args.watch:
+            print(f'[E2E] 浏览器观摩地址: {base_url}/setup.html （请保持网页打开，将自动随 Stage 1 -> Stage 2 -> Stage 3 切换）', flush=True)
+        st0 = act('start_environment', scenario='campus', gui=bool(args.gui))
         assert st0['environment']['status'] == 'running' and st0['environment']['ready'], st0['environment']
         truth_ref = SimulationReference()
         wait_until(lambda: all(get_status()['telemetry']['sensors'].get(k, {}).get('online') for k in ('c16', 'imu', 'n10', 'n10_right', 'gnss')),
@@ -270,6 +298,9 @@ def main():
         assert st0['environment']['joy_state'] == 'released'
         report['stages']['stage0_env'] = {'passed': True, 'sensors': st0['telemetry']['sensors']}
         print('[E2E] Stage 0 passed: simulation workbench + 5 sensors + aligned motor ready', flush=True)
+        if args.start_delay > 0.0:
+            print(f'[E2E] 等待 {args.start_delay:.1f}s 以便浏览器与 Gazebo GUI 就绪…', flush=True)
+            spin_step(args.start_delay)
 
         # ---- Stage 1: Real-Flow Drive Calibration ----
         cal_path = 'calibration/drive.json'
@@ -357,6 +388,8 @@ def main():
             act('stop')
             report['stages']['stage1_calibration'] = {'passed': True, 'segments': len(st1['drive_calibration']['segments'])}
             print(f'[E2E] Stage 1 passed: manual calibration recorded {len(st1["drive_calibration"]["segments"])} segments', flush=True)
+            if args.step_delay > 0.0:
+                spin_step(args.step_delay)
 
         # ---- Stage 2: Autonomous Navigate-While-Mapping around Central Flowerbed ----
         st2 = act('start_mapping', artifact=cal_path,
@@ -391,6 +424,8 @@ def main():
             'map_cells': state['map_cells'], 'min_flowerbed_clearance_m': round(min_clear_map, 3),
         }
         print(f'[E2E] Stage 2 passed: mapped flowerbed loop ({st2["keyframes"]} KF, clearance {min_clear_map:.2f}m)', flush=True)
+        if args.step_delay > 0.0:
+            spin_step(args.step_delay)
 
         # ---- Stage 3: Handoff Navigation + MPPI Detour + Dynamic Safety Tuning ----
         state['plans'].clear()
@@ -417,9 +452,6 @@ def main():
 
         # Return navigation at updated speed & inflation
         drive_goal(0.0, 11.5, -1.57, timeout=90.0)
-        act('stop')
-        act('stop_environment')
-
         report['stages']['stage3_navigation'] = {
             'passed': True,
             'max_detour_x_m': round(max(detour_xs), 3),
@@ -427,6 +459,16 @@ def main():
         }
         report['passed'] = True
         print('[E2E] Stage 3 passed: MPPI flowerbed obstacle avoidance + live safety param tuning', flush=True)
+        if args.keep_alive:
+            print(f'[E2E] 观摩保持模式已开启：请在 {base_url}/navigation.html 与 Gazebo 中继续查看或手工点选目标，按 Ctrl+C 退出…', flush=True)
+            try:
+                while dash.poll() is None:
+                    spin_step(0.5)
+            except KeyboardInterrupt:
+                print('\n[E2E] 收到退出信号，正在清理仿真与工作台…', flush=True)
+        else:
+            act('stop')
+            act('stop_environment')
     finally:
         (out_dir / 'report.json').write_text(json.dumps(report, indent=2, ensure_ascii=False) + '\n', encoding='utf-8')
         try:
