@@ -119,7 +119,7 @@ def main():
         os.environ['GZ_PARTITION'] = 'nav-car-workflow-e2e'
     os.environ.setdefault('GZ_IP', '127.0.0.1')
     os.environ['RMW_IMPLEMENTATION'] = 'rmw_fastrtps_cpp'
-    os.environ['FASTDDS_BUILTIN_TRANSPORTS'] = 'SHM'
+    os.environ['FASTDDS_BUILTIN_TRANSPORTS'] = 'UDPv4'
     os.environ['ROS_AUTOMATIC_DISCOVERY_RANGE'] = 'LOCALHOST'
     os.environ.pop('CYCLONEDDS_URI', None)
 

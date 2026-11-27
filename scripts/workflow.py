@@ -1168,7 +1168,7 @@ class Workflow:
         for name, process in reversed(list(self.world_processes.items())):
             try:
                 process.stop(grace=8.0)
-                del self.world_processes[name]
+                self.world_processes.pop(name, None)
             except Exception as error:
                 failure = error
         with self.lock:
@@ -2038,7 +2038,7 @@ class Workflow:
             except Exception:
                 pass
             with self.lock:
-                if self.busy:
+                if self.closed or self.busy:
                     continue
                 failed = next((name for name, process in self.world_processes.items()
                                if name != 'gui' and process.process.poll() is not None), None)
@@ -2065,8 +2065,10 @@ class Workflow:
                 self.status, self.error, self.action, self.busy = 'error', message, None, False
 
     def close(self):
-        self.closed = True
-        if self.worker:
-            self.worker.join(timeout=125.0)
+        with self.lock:
+            self.closed = True
+            worker = self.worker
+        if worker:
+            worker.join(timeout=125.0)
         self.stop_environment()
         self.watchdog.join(timeout=2.0)
