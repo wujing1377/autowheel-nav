@@ -231,7 +231,7 @@ class Workflow:
         self.odom_received = self.ros_now()
 
     def on_fused_pose(self, message):
-        if self.hand_push and message.header.frame_id == 'map':
+        if message.header.frame_id == 'map':
             pose = message.pose.pose
             with self.lock:
                 self.fused_pose = [pose.position.x, pose.position.y, self.yaw(pose.orientation)]
