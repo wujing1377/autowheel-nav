@@ -177,7 +177,10 @@ def main():
         code, body = http_json(base_url, '/workflow/action', {'action': action, **kwargs})
         if code not in (200, 202):
             raise RuntimeError(f'action {action} failed ({code}): {body}')
-        return wait_until(lambda: (lambda st: None if st.get('busy') else st)(get_status()), 90.0, f'action {action} finish')
+        st = wait_until(lambda: (lambda s: None if s.get('busy') else s)(get_status()), 120.0, f'action {action} finish')
+        if st.get('error'):
+            raise RuntimeError(f'action {action} error: {st["error"]}')
+        return st
 
     def publish_goal(mx, my, myaw=0.0):
         state['nav_status'] = ''

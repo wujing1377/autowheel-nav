@@ -43,9 +43,6 @@ else
   export RMW_IMPLEMENTATION=rmw_cyclonedds_cpp
   unset ROS_LOCALHOST_ONLY ROS_STATIC_PEERS FASTDDS_BUILTIN_TRANSPORTS FASTDDS_DEFAULT_PROFILES_FILE FASTRTPS_DEFAULT_PROFILES_FILE CYCLONEDDS_URI
   export CYCLONEDDS_URI="file://$ROOT/src/nav_car_bringup/config/cyclonedds_local.xml"
-  if grep -qi microsoft /proc/version 2>/dev/null; then
-    export GALLIUM_DRIVER="${GALLIUM_DRIVER:-d3d12}"
-  fi
   DASH_FLAG=""
 fi
 

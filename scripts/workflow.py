@@ -1115,8 +1115,13 @@ class Workflow:
         if self.hardware:
             self.start_hardware(hardware, environment)
         else:
+            headless = os.environ.get('NAV_CAR_DESKTOP_SERVICE') == '1' or not gui
+            if headless:
+                # Mesa d3d12 EGL PBuffer crashes Ogre2 headless rendering on WSL when renderD128 is restricted.
+                environment.pop('GALLIUM_DRIVER', None)
+                environment['LIBGL_ALWAYS_SOFTWARE'] = '1'
             environment.update(NAV_CAR_KINEMATIC='0', NAV_CAR_URDF_OUTPUT=str(self.world_dir / 'robot.urdf'),
-                NAV_CAR_GZ_HEADLESS='1' if os.environ.get('NAV_CAR_DESKTOP_SERVICE') == '1' or not gui else '0',
+                NAV_CAR_GZ_HEADLESS='1' if headless else '0',
                 GZ_SIM_SYSTEM_PLUGIN_PATH=str(self.root / 'install/nav_car_gazebo/lib') + ':' +
                                         environment.get('GZ_SIM_SYSTEM_PLUGIN_PATH', ''))
             origin = self.SCENARIOS[scenario]['spawn']
