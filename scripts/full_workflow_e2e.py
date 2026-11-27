@@ -91,8 +91,11 @@ def main():
         os.environ['ROS_DOMAIN_ID'] = '67'
     if not os.environ.get('GZ_PARTITION'):
         os.environ['GZ_PARTITION'] = 'nav-car-workflow-e2e'
-    os.environ['RMW_IMPLEMENTATION'] = 'rmw_cyclonedds_cpp'
-    os.environ['CYCLONEDDS_URI'] = f"file://{root / 'src/nav_car_bringup/config/cyclonedds_local.xml'}"
+    os.environ.setdefault('GZ_IP', '127.0.0.1')
+    os.environ['RMW_IMPLEMENTATION'] = 'rmw_fastrtps_cpp'
+    os.environ['FASTDDS_BUILTIN_TRANSPORTS'] = 'SHM'
+    os.environ['ROS_AUTOMATIC_DISCOVERY_RANGE'] = 'LOCALHOST'
+    os.environ.pop('CYCLONEDDS_URI', None)
 
     check_reverse_steering_alignment()
     factory = DriveFeedforward(str(root / 'calibration/drive.json'))
