@@ -24,6 +24,9 @@ Environment="NAV_CAR_HARDWARE_PROFILE=$profile"
 Environment=NAV_CAR_WORKBENCH_MODE=hardware
 Environment=NAV_CAR_DESKTOP_SERVICE=1
 Environment=OMP_WAIT_POLICY=PASSIVE
+Environment=OMP_NUM_THREADS=1
+Environment=OPENBLAS_NUM_THREADS=1
+Environment=MKL_NUM_THREADS=1
 Environment=XDG_RUNTIME_DIR=/run/user/$(id -u)
 Environment=DBUS_SESSION_BUS_ADDRESS=unix:path=/run/user/$(id -u)/bus
 ExecStart=/usr/bin/bash "$ROOT/scripts/run_workflow_dashboard.sh" 8080 9090

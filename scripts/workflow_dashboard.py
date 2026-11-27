@@ -7,6 +7,7 @@ import socket
 import time
 
 from ament_index_python.packages import PackageNotFoundError, get_package_prefix
+from cpu_affinity import role_affinity, role_env
 from process_groups import ProcessGroup, reclaim_orphan_owner_processes
 
 
@@ -79,9 +80,10 @@ def main():
     root = Path(__file__).resolve().parents[1]
     output = root / 'log/workflow_dashboard' / datetime.now().strftime('%Y%m%d-%H%M%S')
     output.mkdir(parents=True, exist_ok=False)
-    environment = dict(os.environ)
+    environment = role_env(os.environ, 'background')
     environment['ROS_LOG_DIR'] = str(output / 'ros')
     environment['NAV_CAR_OWNER_PID'] = str(os.getpid())
+    bg_cpus = role_affinity('background')
     components = []
     stopping = False
 
@@ -105,7 +107,8 @@ def main():
             ('http', web_cmd, args.port),
         ]
         for name, command, port in commands:
-            comp = ProcessGroup(command, root, output / (name + '.log'), environment, pdeathsig=True)
+            comp = ProcessGroup(command, root, output / (name + '.log'), environment,
+                                nice=5, pdeathsig=True, cpu_affinity=bg_cpus)
             components.append((name, comp))
             _wait_port_listening(port, comp, name)
         mode_label = 'hardware' if args.hardware else 'simulation'

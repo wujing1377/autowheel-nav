@@ -34,6 +34,7 @@ from nav_car_control.drive_feedforward import DriveFeedforward
 from geo_reference import GeoReference
 from h30_calibration import Calibration, H30Serial, planar_fit, stationary_stats, write_json
 from hardware_transport import hardware_settings, require_native_ports, serial_defaults, serial_inventory
+from cpu_affinity import role_affinity, role_env
 from process_groups import ProcessGroup
 from sensor_probe import BASE_TOPICS, LOCALIZATION_TOPICS, SENSOR_TOPICS, record_command
 
@@ -872,17 +873,19 @@ class Workflow:
         if remaining:
             raise RuntimeError('owned session processes still alive; cannot start another module')
 
-    def start_process(self, command, name, environment, nice=None):
-        process = ProcessGroup(command, self.root, self.path(self.session) / (name + '.log'), environment, nice=nice)
+    def start_process(self, command, name, environment, nice=None, cpu_affinity=None):
+        process = ProcessGroup(command, self.root, self.path(self.session) / (name + '.log'),
+                               environment, nice=nice, cpu_affinity=cpu_affinity)
         self.processes.append((name, process))
 
-    def start_world_process(self, command, name, environment=None, stop_through_stdin=False, nice=None):
+    def start_world_process(self, command, name, environment=None, stop_through_stdin=False, nice=None, cpu_affinity=None):
         if name in self.world_processes:
             self.world_processes[name].stop(grace=5.0)
             del self.world_processes[name]
         env = environment or {**os.environ, 'ROS_LOG_DIR': str(self.world_dir / 'ros')}
         self.world_processes[name] = ProcessGroup(command, self.root, self.world_dir / (name + '.log'), env,
-                                                  stop_through_stdin=stop_through_stdin, nice=nice)
+                                                  stop_through_stdin=stop_through_stdin, nice=nice,
+                                                  cpu_affinity=cpu_affinity)
 
     def open_gazebo(self):
         if self.hardware or self.world_status not in ('starting', 'running'):
@@ -891,7 +894,7 @@ class Workflow:
         if gui and gui.process.poll() is None:
             return
         config = Path(get_package_share_directory('nav_car_gazebo')) / 'config/gui.config'
-        env = {**os.environ, 'OMP_WAIT_POLICY': 'PASSIVE', 'ROS_LOG_DIR': str(self.world_dir / 'ros')}
+        env = role_env({**os.environ, 'ROS_LOG_DIR': str(self.world_dir / 'ros')}, 'background')
         # WSL's D3D12 GUI context can crash independently from GPU LiDAR rendering.
         if Path('/mnt/wslg').is_dir():
             env.update(GALLIUM_DRIVER='llvmpipe', LIBGL_ALWAYS_SOFTWARE='1', LP_NUM_THREADS='2')
@@ -904,7 +907,8 @@ class Workflow:
                     env[name] = value
             if not env.get('DISPLAY'):
                 raise RuntimeError('请先登录工控机桌面，再打开 Gazebo 窗口')
-        self.start_world_process(['gz', 'sim', '-g', '--gui-config', str(config)], 'gui', env, nice=10)
+        self.start_world_process(['gz', 'sim', '-g', '--gui-config', str(config)], 'gui', env,
+                                 nice=10, cpu_affinity=role_affinity('background'))
 
     def read_imu_firmware(self, imu_port):
         import serial
@@ -1038,7 +1042,8 @@ class Workflow:
             self.start_h30(ports['imu'], environment)
         if c16_enabled:
             self.enable_c16(optional=separate_h30)
-        self.start_world_process(command, 'sensors', environment)
+        sensor_env = role_env(environment, 'compute')
+        self.start_world_process(command, 'sensors', sensor_env, nice=-5, cpu_affinity=role_affinity('compute'))
         if c16_enabled:
             self.wake_c16()
         self.enable_n10(ports)
@@ -1086,8 +1091,9 @@ class Workflow:
                       20.0, 'C16 和 IMU 数据')
 
     def start_h30(self, port, environment=None):
+        env = role_env(environment or {**os.environ, 'ROS_LOG_DIR': str(self.world_dir / 'ros')}, 'compute')
         self.start_world_process(['bash', str(self.root / 'scripts/run_official_sensor.sh'), 'h30', port],
-                                 'h30', environment)
+                                 'h30', env, nice=-5, cpu_affinity=role_affinity('compute'))
 
     def start_hardware_sensors(self, ports, environment, c16_enabled=True):
         require_native_ports(ports.values())
@@ -1135,19 +1141,21 @@ class Workflow:
                                         environment.get('GZ_SIM_SYSTEM_PLUGIN_PATH', ''))
             origin = self.SCENARIOS[scenario]['spawn']
             sim_cal = next((p for p in (self.root / 'calibration/active_sim_drive.json', self.root / 'calibration/drive.json') if p.is_file()), None)
+            sim_env = role_env(environment, 'compute')
+            compute_cpus = role_affinity('compute')
             self.start_world_process(['ros2', 'launch', 'nav_car_gazebo', 'sim.launch.py',
                                       'gazebo_gui:=false',
                                       *(['calibration:=' + str(sim_cal)] if sim_cal else []),
                                       *[f'spawn_{k}:={v}' for k, v in origin.items()]],
-                                     'gazebo', environment)
+                                     'gazebo', sim_env, cpu_affinity=compute_cpus)
             self.wait(lambda: time.monotonic() - self.clock_wall_received < 3.0 and
                               self.fresh(self.imu_received, 3.0), 100.0, 'Gazebo sensors')
             self.start_world_process(['python3', str(self.root / 'scripts/lidar_self_filter.py'),
                                       '--ros-args', '-p', 'use_sim_time:=true'],
-                                     'self-filter', environment)
+                                     'self-filter', sim_env, cpu_affinity=compute_cpus)
             self.start_world_process(['python3', str(self.root / 'scripts/real_sensors_node.py'),
                                       '--sim', '--ros-args', '-p', 'use_sim_time:=true'],
-                                     'sim-sensors', environment)
+                                     'sim-sensors', sim_env, cpu_affinity=compute_cpus)
             self.wait(lambda: self.sensor_status_received is not None, 15.0, '仿真传感器自滤波与状态')
             self.imu_heading_origin = self.yaw(self.imu.orientation)
             if gui:
@@ -1342,8 +1350,12 @@ class Workflow:
                 raise RuntimeError('底盘标定服务无响应')
             if not response.results[0].successful:
                 raise RuntimeError(response.results[0].reason or '无法加载车辆标定')
+        bag_env = role_env(environment, 'background')
+        compute_env = role_env(environment, 'compute')
+        bg_cpus = role_affinity('background')
+        compute_cpus = role_affinity('compute')
         self.start_process(self.io_low_prio(record_command(run / 'bag', topics, (*clock_args, '--include-hidden-topics'))),
-                           'bag', environment, nice=10)
+                           'bag', bag_env, nice=10, cpu_affinity=bg_cpus)
         base = self.path(map_base) if map_base else run / 'map'
         (run / 'ekf_map_origin.yaml').write_text(yaml.safe_dump(
             {'core_ekf': {'ros__parameters': self.gnss_parameters(reference)}}))
@@ -1404,7 +1416,8 @@ class Workflow:
             'spawn_x:=' + str(origin['x']), 'spawn_y:=' + str(origin['y']), 'spawn_yaw:=' + str(origin['yaw']),
             'map_path:=' + str(base) + '.pcd', 'grid_path:=' + str(base), 'grid_yaml:=' + str(base) + '.yaml',
             'ekf_config:=' + str(run / 'ekf_map_origin.yaml'), *launch_settings,
-            *(['calibration:=' + str(self.path(calibration))] if calibration else [])], 'launch', environment, nice=-5)
+            *(['calibration:=' + str(self.path(calibration))] if calibration else [])],
+            'launch', compute_env, nice=-5, cpu_affinity=compute_cpus)
         if module == 'navigation':
             self.activate_map_server()
             self.wait_for_localization_input()
@@ -1415,7 +1428,7 @@ class Workflow:
             self.start_process(['ros2', 'run', 'nav_car_control', 'web_navigation', '--ros-args',
                 '-p', 'use_sim_time:=' + ros_clock, '-p', 'require_navigation_ready:=true',
                 '-p', 'require_known_goal:=' + str(module == 'mapping').lower()],
-                'navigation', environment)
+                'navigation', bag_env, cpu_affinity=bg_cpus)
         if drive_session:
             if self.hardware:
                 response = self.request_service('motor_get', GetParameters.Request(names=['track_m']), 6.0)
@@ -1434,7 +1447,7 @@ class Workflow:
                 '-p', f'use_sim_time:={ros_clock}', '-p', 'exit_on_done:=false',
                 '-p', f'simulated:={simulated_arg}', '-p', 'workbench_phase:=manual',
                 '-p', f'wheel_track:={track}', '-p', f'output_path:={output}'],
-                'drive_calibrator', environment)
+                'drive_calibrator', bag_env, cpu_affinity=bg_cpus)
             self.wait(lambda: self.calibration_state is not None, 20.0, 'calibration interface')
         if previous_stage and not previous_stop:
             self.service('stop', False)
@@ -1710,9 +1723,9 @@ class Workflow:
         with self.lock:
             self.session = str(directory.relative_to(self.root))
             self.module, self.status = 'imu_calibration', 'starting'
-        environment = {**os.environ, 'OMP_WAIT_POLICY': 'PASSIVE', 'ROS_LOG_DIR': str(directory / 'ros')}
+        environment = role_env({**os.environ, 'ROS_LOG_DIR': str(directory / 'ros')}, 'background')
         self.start_process(self.io_low_prio(record_command(directory / 'bag', (*SENSOR_TOPICS, *BASE_TOPICS))),
-                           'bag', environment, nice=10)
+                           'bag', environment, nice=10, cpu_affinity=role_affinity('background'))
         with self.lock:
             self.imu_calibration = Calibration(directory, ports['imu'])
             self.imu_calibration.latest = self.h30_received
@@ -1737,9 +1750,9 @@ class Workflow:
         extra = () if self.hardware else ('--use-sim-time',)
         if not self.hardware:
             topics = (*topics, '/clock')
-        environment = {**os.environ, 'OMP_WAIT_POLICY': 'PASSIVE', 'ROS_LOG_DIR': str(directory / 'ros')}
+        environment = role_env({**os.environ, 'ROS_LOG_DIR': str(directory / 'ros')}, 'background')
         self.start_process(self.io_low_prio(record_command(directory / 'bag', topics, extra)),
-                           'bag', environment, nice=10)
+                           'bag', environment, nice=10, cpu_affinity=role_affinity('background'))
         with self.lock:
             self.status, self.session_open = 'running', True
 

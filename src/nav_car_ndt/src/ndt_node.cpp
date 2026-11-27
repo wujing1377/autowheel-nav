@@ -187,9 +187,11 @@ public:
     }
 
     if (mode_ != "calibration") {
+      service_group_ = create_callback_group(rclcpp::CallbackGroupType::MutuallyExclusive);
       save_srv_ = create_service<std_srvs::srv::Trigger>(
         "/ndt/save_map",
-        std::bind(&NdtNode::on_save, this, std::placeholders::_1, std::placeholders::_2));
+        std::bind(&NdtNode::on_save, this, std::placeholders::_1, std::placeholders::_2),
+        rclcpp::ServicesQoS(), service_group_);
     }
     freeze_srv_ = create_service<std_srvs::srv::SetBool>(
       "/ndt/freeze_map",
@@ -720,35 +722,75 @@ private:
     const double rough_yaw = initial_yaw_;
     int best_index = -1;
     double best_score = -1.0;
+    double best_prob = 0.0;
     set_local_target(rough_x, rough_y);
-    const auto progress = [&](const nav_car_ndt::CoreNdt::Result & result, size_t count) {
-      if (generation != initial_generation_) { return false; }
-      AlignmentCandidate candidate;
-      candidate.x = result.transform(0, 3);
-      candidate.y = result.transform(1, 3);
-      candidate.yaw = std::atan2(result.transform(1, 0), result.transform(0, 0));
-      candidate.score = result.likelihood;
-      candidate.iterations = result.iterations;
-      candidate.valid = result.transform.allFinite() &&
-        result.iterations > 0 && result.iterations < core_max_iterations_ &&
-        core_score_valid(result.probability, result.likelihood) &&
-        std::abs(result.transform(2, 3)) < 0.30 &&
-        std::hypot(candidate.x - rough_x, candidate.y - rough_y) < 3.0;
-      candidates.push_back(candidate);
-      if (candidate.valid && candidate.score > best_score) {
-        best_score = candidate.score;
-        best_index = static_cast<int>(candidates.size()) - 1;
-        pcl::transformPointCloud(*scan, best_aligned, result.transform);
-      }
-      if (count % std::max(1, core_particles_ / 20) == 0 || count == static_cast<size_t>(core_particles_)) {
-        publish_initial_progress("searching", count, candidates, best_index);
-        publish_candidates(stamp, relocalizing, candidates, best_index);
-      }
-      return true;
-    };
-    const auto results = ndt_.initialize(scan,
-      {rough_x, rough_y, 0.0, 0.0, 0.0, rough_yaw}, initial_covariance_,
-      core_particles_, core_startup_trials_, progress);
+
+    // Fast-path: try direct NDT alignment at the provided initial pose first
+    // (instant ~50ms on mapping->navigation handoff or accurate clicks) before
+    // running the full 200-particle TPE Monte-Carlo search.
+    ndt_.setNumThreads(static_cast<int>(std::clamp<int64_t>(
+      get_parameter("ndt_threads").as_int(), 1, 8)));
+    ndt_.setInputSource(scan);
+    Cloud direct_aligned;
+    ndt_.align(direct_aligned, guess_matrix(rough_x, rough_y, 0.0, rough_yaw));
+    const Eigen::Matrix4f direct_tf = ndt_.getFinalTransformation();
+    const double direct_prob = ndt_.getTransformationProbability();
+    const double direct_nvtl = ndt_.getNearestVoxelTransformationLikelihood();
+    const int direct_iters = ndt_.getFinalNumIteration();
+    const double direct_x = direct_tf(0, 3);
+    const double direct_y = direct_tf(1, 3);
+    const double direct_yaw = std::atan2(direct_tf(1, 0), direct_tf(0, 0));
+    const double direct_dyaw = std::atan2(std::sin(direct_yaw - rough_yaw), std::cos(direct_yaw - rough_yaw));
+    const bool direct_ok = direct_tf.allFinite() &&
+      direct_iters > 0 && direct_iters < core_max_iterations_ &&
+      core_score_valid(direct_prob, direct_nvtl) &&
+      std::abs(direct_tf(2, 3)) < 0.30 &&
+      std::hypot(direct_x - rough_x, direct_y - rough_y) < 1.0 &&
+      std::abs(direct_dyaw) < 0.35;
+    if (direct_ok) {
+      AlignmentCandidate seed_candidate;
+      seed_candidate.x = direct_x;
+      seed_candidate.y = direct_y;
+      seed_candidate.yaw = direct_yaw;
+      seed_candidate.score = direct_nvtl;
+      seed_candidate.iterations = direct_iters;
+      seed_candidate.valid = true;
+      candidates.push_back(seed_candidate);
+      best_index = 0;
+      best_score = direct_nvtl;
+      best_prob = direct_prob;
+      best_aligned = std::move(direct_aligned);
+    } else {
+      const auto progress = [&](const nav_car_ndt::CoreNdt::Result & result, size_t count) {
+        if (generation != initial_generation_) { return false; }
+        AlignmentCandidate candidate;
+        candidate.x = result.transform(0, 3);
+        candidate.y = result.transform(1, 3);
+        candidate.yaw = std::atan2(result.transform(1, 0), result.transform(0, 0));
+        candidate.score = result.likelihood;
+        candidate.iterations = result.iterations;
+        candidate.valid = result.transform.allFinite() &&
+          result.iterations > 0 && result.iterations < core_max_iterations_ &&
+          core_score_valid(result.probability, result.likelihood) &&
+          std::abs(result.transform(2, 3)) < 0.30 &&
+          std::hypot(candidate.x - rough_x, candidate.y - rough_y) < 3.0;
+        candidates.push_back(candidate);
+        if (candidate.valid && candidate.score > best_score) {
+          best_score = candidate.score;
+          best_prob = result.probability;
+          best_index = static_cast<int>(candidates.size()) - 1;
+          pcl::transformPointCloud(*scan, best_aligned, result.transform);
+        }
+        if (count % std::max(1, core_particles_ / 20) == 0 || count == static_cast<size_t>(core_particles_)) {
+          publish_initial_progress("searching", count, candidates, best_index);
+          publish_candidates(stamp, relocalizing, candidates, best_index);
+        }
+        return true;
+      };
+      ndt_.initialize(scan,
+        {rough_x, rough_y, 0.0, 0.0, 0.0, rough_yaw}, initial_covariance_,
+        core_particles_, core_startup_trials_, progress);
+    }
     std::lock_guard<std::mutex> initial_lock(initial_mutex_);
     if (generation != initial_generation_) { return; }
     publish_initial_progress(best_index >= 0 ? "verifying" : "failed",
@@ -757,7 +799,7 @@ private:
     const double elapsed_ms = std::chrono::duration<double, std::milli>(
       std::chrono::steady_clock::now() - started).count();
     std_msgs::msg::Float32 score_msg;
-    score_msg.data = best_index >= 0 ? static_cast<float>(results[best_index].probability) : 0.0F;
+    score_msg.data = best_index >= 0 ? static_cast<float>(best_prob) : 0.0F;
     score_pub_->publish(score_msg);
     publish_likelihood(std::max(0.0, best_score));
     std_msgs::msg::Float32 time_msg;
@@ -1022,7 +1064,8 @@ private:
 
     if (!aligned_ok) {
       ++consecutive_rejects_;
-      if (!mapping_ && health_ == LocalizationHealth::INITIALIZING && initialization_successes_ < 3) {
+      if (!mapping_ && health_ == LocalizationHealth::INITIALIZING &&
+          initialization_successes_ < 3 && consecutive_rejects_ >= 2) {
         initial_x_ = x_;
         initial_y_ = y_;
         initial_yaw_ = yaw_;
@@ -1766,6 +1809,7 @@ private:
   rclcpp::Publisher<std_msgs::msg::String>::SharedPtr initial_progress_pub_;
   rclcpp::CallbackGroup::SharedPtr initial_group_;
   rclcpp::CallbackGroup::SharedPtr sensor_group_;
+  rclcpp::CallbackGroup::SharedPtr service_group_;
   std::mutex initial_mutex_;
   std::atomic<uint64_t> initial_generation_{0};
   uint64_t active_initial_generation_{0};
@@ -1841,7 +1885,7 @@ private:
 
 int main(int argc, char ** argv) {
   rclcpp::init(argc, argv);
-  rclcpp::executors::MultiThreadedExecutor executor(rclcpp::ExecutorOptions(), 3);
+  rclcpp::executors::MultiThreadedExecutor executor(rclcpp::ExecutorOptions(), 4);
   auto node = std::make_shared<NdtNode>();
   executor.add_node(node);
   executor.spin();

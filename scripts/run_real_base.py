@@ -4,6 +4,7 @@ from pathlib import Path
 import signal
 import time
 
+from cpu_affinity import role_affinity, role_env
 from process_groups import ProcessGroup
 
 
@@ -34,8 +35,9 @@ def main():
     gamepad_params = profile.get('gamepad', {})
     log_dir = root / 'log/real_base'
     log_dir.mkdir(parents=True, exist_ok=True)
-    environment = dict(os.environ)
+    environment = role_env(os.environ, 'realtime')
     environment['ROS_LOG_DIR'] = str(log_dir / 'ros')
+    rt_cpus = role_affinity('realtime')
     stopping = False
 
     def stop(signum, frame):
@@ -49,9 +51,11 @@ def main():
 
     components = [
         ('real_base', ProcessGroup(['ros2', 'run', 'nav_car_control', 'real_base', *ros_params(base_params)],
-                                   root, log_dir / 'real_base.log', environment, pdeathsig=True)),
+                                   root, log_dir / 'real_base.log', environment, pdeathsig=True,
+                                   cpu_affinity=rt_cpus)),
         ('xbox_gamepad', ProcessGroup(['ros2', 'run', 'nav_car_control', 'xbox_gamepad', *ros_params(gamepad_params)],
-                                      root, log_dir / 'xbox_gamepad.log', environment, pdeathsig=True)),
+                                      root, log_dir / 'xbox_gamepad.log', environment, pdeathsig=True,
+                                      cpu_affinity=rt_cpus)),
     ]
     try:
         while not stopping:

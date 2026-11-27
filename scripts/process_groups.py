@@ -77,22 +77,35 @@ def _apply_nice(nice):
         pass
 
 
-def _preexec(nice=None, pdeathsig=False):
+def _apply_affinity(cpu_affinity):
+    if not cpu_affinity or not hasattr(os, 'sched_setaffinity'):
+        return
+    try:
+        os.sched_setaffinity(0, set(cpu_affinity))
+    except OSError:
+        pass
+
+
+def _preexec(nice=None, pdeathsig=False, cpu_affinity=None):
     if pdeathsig:
         _set_pdeathsig(signal.SIGTERM)
+    if cpu_affinity:
+        _apply_affinity(cpu_affinity)
     if nice is not None:
         _apply_nice(nice)
 
 
 class ProcessGroup:
-    def __init__(self, command, root, log_path, environment, stop_through_stdin=False, nice=None, pdeathsig=False):
+    def __init__(self, command, root, log_path, environment, stop_through_stdin=False,
+                 nice=None, pdeathsig=False, cpu_affinity=None):
         self.log = log_path.open('w')
+        use_preexec = nice is not None or pdeathsig or bool(cpu_affinity)
         try:
             self.process = subprocess.Popen(
                 command, cwd=root, env=environment,
                 stdin=subprocess.PIPE if stop_through_stdin else None,
                 stdout=self.log, stderr=subprocess.STDOUT, start_new_session=True,
-                preexec_fn=(lambda: _preexec(nice=nice, pdeathsig=pdeathsig)) if (nice is not None or pdeathsig) else None)
+                preexec_fn=(lambda: _preexec(nice=nice, pdeathsig=pdeathsig, cpu_affinity=cpu_affinity)) if use_preexec else None)
         except Exception:
             self.log.close()
             raise

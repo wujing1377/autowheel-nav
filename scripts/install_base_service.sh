@@ -20,6 +20,9 @@ WorkingDirectory=$ROOT
 Environment="NAV_CAR_HARDWARE_PROFILE=$profile"
 Environment=NAV_CAR_DESKTOP_SERVICE=1
 Environment=OMP_WAIT_POLICY=PASSIVE
+Environment=OMP_NUM_THREADS=1
+Environment=OPENBLAS_NUM_THREADS=1
+Environment=MKL_NUM_THREADS=1
 Nice=-10
 IOSchedulingClass=best-effort
 IOSchedulingPriority=0

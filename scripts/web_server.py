@@ -15,6 +15,7 @@ import numpy as np
 import rclpy
 from geometry_msgs.msg import PoseStamped
 from nav_msgs.msg import OccupancyGrid
+from rclpy.callback_groups import MutuallyExclusiveCallbackGroup
 from rclpy.executors import MultiThreadedExecutor
 from rclpy.parameter import Parameter
 from rclpy.qos import DurabilityPolicy, QoSProfile, ReliabilityPolicy, qos_profile_sensor_data
@@ -38,34 +39,45 @@ class MapCache:
         self.pending_costmaps = {}
         qos = QoSProfile(depth=10, reliability=ReliabilityPolicy.RELIABLE,
                          durability=DurabilityPolicy.TRANSIENT_LOCAL)
-        self.subscription = self.node.create_subscription(OccupancyGrid, '/map', self.update, qos)
+        self.map_group = MutuallyExclusiveCallbackGroup()
+        self.stream_group = MutuallyExclusiveCallbackGroup()
+        self.vis_group = MutuallyExclusiveCallbackGroup()
+        self.subscription = self.node.create_subscription(
+            OccupancyGrid, '/map', self.update, qos, callback_group=self.map_group)
         self.tf = Buffer(node=self.node)
         self.tf_listener = TransformListener(self.tf, self.node)
         self.pose_pub = self.node.create_publisher(PoseStamped, '/web/vehicle_pose', 10)
         self.cloud_pub = self.node.create_publisher(String, '/web/cloud', 10)
         self.aligned_pub = self.node.create_publisher(String, '/web/aligned_cloud', 10)
         self.ndt_map_pub = self.node.create_publisher(String, '/web/ndt_map', qos)
-        self.node.create_subscription(PointCloud2, '/ndt_map', self.on_ndt_map, qos)
+        self.node.create_subscription(
+            PointCloud2, '/ndt_map', self.on_ndt_map, qos, callback_group=self.map_group)
         suffix = '/self_filtered' if self_filtered else ''
         cloud3d_topic = '/lidar_16/filtered_points' if self_filtered else '/lidar_16/points'
         self.node.create_subscription(PointCloud2, cloud3d_topic,
-                                      lambda msg: self.on_cloud(msg, 'cloud3d'), qos_profile_sensor_data)
+                                      lambda msg: self.on_cloud(msg, 'cloud3d'), qos_profile_sensor_data,
+                                      callback_group=self.stream_group)
         self.node.create_subscription(PointCloud2, '/lidar_16/filtered_points',
-                                      lambda msg: self.on_cloud(msg, 'obstacle3d'), qos_profile_sensor_data)
+                                      lambda msg: self.on_cloud(msg, 'obstacle3d'), qos_profile_sensor_data,
+                                      callback_group=self.stream_group)
         for side in ('left', 'right'):
             self.node.create_subscription(LaserScan, '/scan_' + side + suffix,
-                                          lambda msg, side=side: self.on_scan(msg, side), qos_profile_sensor_data)
+                                          lambda msg, side=side: self.on_scan(msg, side), qos_profile_sensor_data,
+                                          callback_group=self.stream_group)
         self.node.create_subscription(LaserScan, '/scan_nav',
-                                      lambda msg: self.on_scan(msg, 'nav'), qos_profile_sensor_data)
+                                      lambda msg: self.on_scan(msg, 'nav'), qos_profile_sensor_data,
+                                      callback_group=self.stream_group)
         cost_qos = QoSProfile(depth=1, reliability=ReliabilityPolicy.RELIABLE,
                               durability=DurabilityPolicy.VOLATILE)
         for kind in ('local', 'global'):
             self.node.create_subscription(OccupancyGrid, f'/{kind}_costmap/costmap',
-                                          lambda msg, kind=kind: self.update_costmap(kind, msg), cost_qos)
-        self.node.create_subscription(PointCloud2, '/ndt/points_aligned', self.on_aligned, qos_profile_sensor_data)
+                                          lambda msg, kind=kind: self.update_costmap(kind, msg), cost_qos,
+                                          callback_group=self.stream_group)
+        self.node.create_subscription(PointCloud2, '/ndt/points_aligned', self.on_aligned, qos_profile_sensor_data,
+                                      callback_group=self.stream_group)
         self.streams = {}
         self.last_pose_stamp = None
-        self.node.create_timer(0.1, self.update_visualization)
+        self.node.create_timer(0.1, self.update_visualization, callback_group=self.vis_group)
 
     @staticmethod
     def xy(points):
