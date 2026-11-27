@@ -669,7 +669,7 @@ class Workflow:
                            'ekf': dict(self.ekf_diag),
                            'sensors': {
                                key: {
-                                   'online': self.sensor_online(key) if self.hardware else None,
+                                   'online': self.sensor_online(key),
                                    'hz': (round(self.sensor_rates[key], 1)
                                           if isinstance(self.sensor_rates.get(key), (int, float))
                                           and math.isfinite(self.sensor_rates[key]) else None),
@@ -680,10 +680,10 @@ class Workflow:
                                for key in ('c16', 'n10', 'n10_right', 'imu', 'gnss')
                            },
                            'base': {
-                               'connected': self.base_link_ready() if self.hardware else self.world_status == 'running',
-                               'state': (self.base_state or 'UNKNOWN') if self.hardware else ('READY' if self.world_status == 'running' else 'IDLE'),
+                               'connected': self.base_link_ready() if self.hardware else (self.base_link_ready() or self.world_status == 'running'),
+                               'state': self.base_state or ('UNKNOWN' if self.hardware else ('READY' if self.world_status == 'running' else 'IDLE')),
                                'stop_latched': self.stop_latched,
-                               'trim': dict(self.trim_state) if self.hardware else None,
+                               'trim': dict(self.trim_state),
                            },
                        },
                        'experiment_result': self.experiment_result(self.session) if self.module == 'calibration' else None}
