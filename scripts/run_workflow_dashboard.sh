@@ -49,6 +49,7 @@ else
 fi
 
 export PYTHONDONTWRITEBYTECODE=1
+export OMP_WAIT_POLICY=PASSIVE
 export PYTHONPATH="$ROOT/.cache/wmm2025${PYTHONPATH:+:$PYTHONPATH}"
 ulimit -c 0
 exec python3 "$ROOT/scripts/workflow_dashboard.py" --port "$PORT" --rosbridge-port "$BRIDGE_PORT" ${DASH_FLAG:+"$DASH_FLAG"}

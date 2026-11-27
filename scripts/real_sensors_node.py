@@ -21,7 +21,7 @@ class RealSensorsNode(Node):
         self.errors = Counter()
         self.last = {}
         self.previous_counts = Counter()
-        self.previous_time = time.monotonic()
+        self.previous_time = self._now_s()
         self.scan_topics = {'n10': '/scan_left', 'n10_right': '/scan_right'}
         self.pub_status = self.create_publisher(String, '/sensors/status', 10)
         if simulation:
@@ -94,23 +94,28 @@ class RealSensorsNode(Node):
         self.pub_gnss.publish(msg)
         self.record('gnss')
 
+    def _now_s(self):
+        ns = self.get_clock().now().nanoseconds
+        return ns * 1e-9 if ns > 0 else time.monotonic()
+
     def record(self, name, error=False):
         if error:
             self.errors[name] += 1
         else:
             self.counts[name] += 1
-            self.last[name] = time.monotonic()
+            self.last[name] = self._now_s()
 
     def publish_status(self):
-        now = time.monotonic()
+        now = self._now_s()
+        dt = now - self.previous_time
         drivers = {'c16': 'Lslidar official', 'n10': 'Lslidar official',
                    'imu': 'Yesense official', 'gnss': 'Wheeltec NMEA official'}
         if self.counts['n10_right'] or self.errors['n10_right']:
             drivers['n10_right'] = 'Lslidar official'
         data = {name: {'count': self.counts[name], 'errors': None,
                        'adapter_errors': self.errors[name], 'driver': driver,
-                       'hz': (self.counts[name] - self.previous_counts[name]) / (now - self.previous_time),
-                       'age_s': now - self.last[name] if name in self.last else None}
+                       'hz': ((self.counts[name] - self.previous_counts[name]) / dt) if dt > 0 else 0.0,
+                       'age_s': max(0.0, now - self.last[name]) if name in self.last else None}
                 for name, driver in drivers.items()}
         self.previous_counts = self.counts.copy()
         self.previous_time = now

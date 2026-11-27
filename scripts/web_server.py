@@ -47,7 +47,8 @@ class MapCache:
         self.ndt_map_pub = self.node.create_publisher(String, '/web/ndt_map', qos)
         self.node.create_subscription(PointCloud2, '/ndt_map', self.on_ndt_map, qos)
         suffix = '/self_filtered' if self_filtered else ''
-        self.node.create_subscription(PointCloud2, '/lidar_16/points' + suffix,
+        cloud3d_topic = '/lidar_16/filtered_points' if self_filtered else '/lidar_16/points'
+        self.node.create_subscription(PointCloud2, cloud3d_topic,
                                       lambda msg: self.on_cloud(msg, 'cloud3d'), qos_profile_sensor_data)
         self.node.create_subscription(PointCloud2, '/lidar_16/filtered_points',
                                       lambda msg: self.on_cloud(msg, 'obstacle3d'), qos_profile_sensor_data)

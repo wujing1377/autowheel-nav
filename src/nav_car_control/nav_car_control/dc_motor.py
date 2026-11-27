@@ -13,7 +13,6 @@ Supports the same arbitration surface as real_base:
 
 import json
 import math
-import time
 
 import rclpy
 from geometry_msgs.msg import Twist
@@ -160,7 +159,7 @@ class DcMotor(Node):
         self._joy_raw = None
         self._joy_raw_ns = None
         self._joy_brake = False
-        self._joy_brake_at = 0.0
+        self._joy_brake_ns = None
         self._joy_connected = False
         self._joy_cal_mode = 'velocity'
         self._joy_takeover = False
@@ -248,7 +247,7 @@ class DcMotor(Node):
     def _on_joy_brake(self, msg):
         self._joy_brake = bool(msg.data)
         if self._joy_brake:
-            self._joy_brake_at = time.monotonic()
+            self._joy_brake_ns = self.get_clock().now().nanoseconds
             self._take_over()
 
     def _on_joy_release(self, _msg):
@@ -300,7 +299,8 @@ class DcMotor(Node):
     def _duties(self):
         if self.stop_latched:
             return 0.0, 0.0
-        if self._joy_brake and (time.monotonic() - self._joy_brake_at < 0.25):
+        if (self._joy_brake and self._joy_brake_ns is not None
+                and (self.get_clock().now().nanoseconds - self._joy_brake_ns) < 250_000_000):
             return 0.0, 0.0
         if self._joy_takeover:
             if self._joy_cal_mode == 'calibration_raw' and self._fresh(self._joy_raw_ns):
@@ -415,24 +415,25 @@ class DcMotor(Node):
         })))
         joy_state = 'awaiting_start' if self._joy_takeover else 'released'
         self.joy_state_pub.publish(String(data=joy_state))
-        marker = Marker()
-        marker.header.frame_id = 'base_link'
-        marker.header.stamp = self.get_clock().now().to_msg()
-        marker.ns = 'control_status'
-        marker.id = 0
-        marker.type = Marker.TEXT_VIEW_FACING
-        marker.action = Marker.ADD
-        marker.pose.position.z = 0.65
-        marker.pose.orientation.w = 1.0
-        marker.scale.z = 0.22
-        marker.color.r = 1.0 if state in ('ESTOP_LATCHED', 'BRAKE', 'MIXED') else 0.35
-        marker.color.g = 0.65 if state == 'BRAKE' else (0.35 if state in ('ESTOP_LATCHED', 'MIXED') else 0.9)
-        marker.color.b = 0.8 if state == 'COAST' else 0.35
-        marker.color.a = 1.0
-        marker.lifetime = rclpy.duration.Duration(seconds=0.3).to_msg()
-        marker.text = 'v %+.2f m/s | w %+.2f rad/s | L %+.2f R %+.2f | %s' % (
-            self._cmd.linear.x, self._imu_wz, left_duty, right_duty, state)
-        self.status_pub.publish(marker)
+        if self.status_pub.get_subscription_count() > 0:
+            marker = Marker()
+            marker.header.frame_id = 'base_link'
+            marker.header.stamp = self.get_clock().now().to_msg()
+            marker.ns = 'control_status'
+            marker.id = 0
+            marker.type = Marker.TEXT_VIEW_FACING
+            marker.action = Marker.ADD
+            marker.pose.position.z = 0.65
+            marker.pose.orientation.w = 1.0
+            marker.scale.z = 0.22
+            marker.color.r = 1.0 if state in ('ESTOP_LATCHED', 'BRAKE', 'MIXED') else 0.35
+            marker.color.g = 0.65 if state == 'BRAKE' else (0.35 if state in ('ESTOP_LATCHED', 'MIXED') else 0.9)
+            marker.color.b = 0.8 if state == 'COAST' else 0.35
+            marker.color.a = 1.0
+            marker.lifetime = rclpy.duration.Duration(seconds=0.3).to_msg()
+            marker.text = 'v %+.2f m/s | w %+.2f rad/s | L %+.2f R %+.2f | %s' % (
+                self._cmd.linear.x, self._imu_wz, left_duty, right_duty, state)
+            self.status_pub.publish(marker)
 
     def _tick(self):
         if self._omega_ns is None:

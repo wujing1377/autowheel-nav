@@ -19,6 +19,10 @@ User=$account
 WorkingDirectory=$ROOT
 Environment="NAV_CAR_HARDWARE_PROFILE=$profile"
 Environment=NAV_CAR_DESKTOP_SERVICE=1
+Environment=OMP_WAIT_POLICY=PASSIVE
+Nice=-10
+IOSchedulingClass=best-effort
+IOSchedulingPriority=0
 ExecStart=/usr/bin/bash "$ROOT/scripts/run_real_base.sh"
 Restart=always
 RestartSec=2

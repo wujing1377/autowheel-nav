@@ -68,7 +68,11 @@ public:
 
     if (active_) {
       std::lock_guard<std::mutex> lock(mutex_);
-      if (std::chrono::steady_clock::now() - last_command_ > std::chrono::milliseconds(500)) {
+      if (pending_command_) {
+        last_command_ = info.simTime;
+        pending_command_ = false;
+      }
+      if (!has_command_ || info.simTime - last_command_ > std::chrono::milliseconds(500)) {
         linear_ = 0.0;
         angular_ = 0.0;
       }
@@ -83,9 +87,13 @@ public:
     bool enabled = false;
     {
       std::lock_guard<std::mutex> lock(mutex_);
+      if (pending_push_) {
+        last_push_command_ = info.simTime;
+        pending_push_ = false;
+      }
       enabled = push_enabled_;
       const bool fresh =
-        std::chrono::steady_clock::now() - last_push_command_ <= std::chrono::milliseconds(250);
+        has_push_command_ && (info.simTime - last_push_command_ <= std::chrono::milliseconds(250));
       if (enabled && fresh) {
         target_v = push_target_linear_;
         target_w = push_target_angular_;
@@ -129,7 +137,8 @@ private:
     std::lock_guard<std::mutex> lock(mutex_);
     linear_ = std::isfinite(msg.linear().x()) ? msg.linear().x() : 0.0;
     angular_ = std::isfinite(msg.angular().z()) ? msg.angular().z() : 0.0;
-    last_command_ = std::chrono::steady_clock::now();
+    has_command_ = true;
+    pending_command_ = true;
   }
 
   void on_hand_push(const gz::msgs::Twist & msg)
@@ -139,7 +148,8 @@ private:
     const double w = std::isfinite(msg.angular().z()) ? msg.angular().z() : 0.0;
     push_target_linear_ = std::clamp(v, -1.2, 1.2);
     push_target_angular_ = std::clamp(w, -1.5, 1.5);
-    last_push_command_ = std::chrono::steady_clock::now();
+    has_push_command_ = true;
+    pending_push_ = true;
   }
 
   void on_push_enabled(const gz::msgs::Boolean & msg)
@@ -149,6 +159,8 @@ private:
     if (!push_enabled_) {
       push_target_linear_ = 0.0;
       push_target_angular_ = 0.0;
+      has_push_command_ = false;
+      pending_push_ = false;
       last_push_command_ = {};
     }
   }
@@ -159,6 +171,10 @@ private:
   bool initialized_{false};
   bool push_enabled_{false};
   bool push_engaged_{false};
+  bool has_command_{false};
+  bool pending_command_{false};
+  bool has_push_command_{false};
+  bool pending_push_{false};
   gz::sim::Model model_;
   gz::transport::Node node_;
   std::mutex mutex_;
@@ -168,8 +184,8 @@ private:
   double push_target_angular_{0.0};
   double push_vel_linear_{0.0};
   double push_vel_angular_{0.0};
-  std::chrono::steady_clock::time_point last_command_{};
-  std::chrono::steady_clock::time_point last_push_command_{};
+  std::chrono::steady_clock::duration last_command_{};
+  std::chrono::steady_clock::duration last_push_command_{};
 };
 
 }

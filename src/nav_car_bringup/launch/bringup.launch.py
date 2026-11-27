@@ -85,8 +85,6 @@ def generate_launch_description():
             os.path.join(bringup_dir, 'config', 'perception.yaml'),
             {
                 'use_sim_time': use_sim_time,
-                'min_range': 0.45,
-                'voxel_size': 0.10,
             },
         ],
     )

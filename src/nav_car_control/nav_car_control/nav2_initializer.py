@@ -1,11 +1,8 @@
-import time
-
 import rclpy
 from action_msgs.srv import CancelGoal
 from geometry_msgs.msg import Twist
 from nav_msgs.msg import OccupancyGrid
 from nav2_msgs.srv import ManageLifecycleNodes
-from rclpy.clock import Clock, ClockType
 from rclpy.node import Node
 from rclpy.qos import DurabilityPolicy, QoSProfile
 from rclpy.time import Time
@@ -24,9 +21,9 @@ class Nav2Initializer(Node):
         self.activated = False
         self.cancelled = False
         self.health = 'waiting'
-        self.last_health = 0.0
+        self.last_health_ns = None
         self.has_map = False
-        self.next_start_attempt = 0.0
+        self.next_start_ns = 0
         self.ready = None
         map_qos = QoSProfile(depth=1, durability=DurabilityPolicy.TRANSIENT_LOCAL)
         self.map_subscription = self.create_subscription(OccupancyGrid, '/map', self.map_changed, map_qos)
@@ -38,7 +35,7 @@ class Nav2Initializer(Node):
         ]
         self.health_subscription = self.create_subscription(
             String, '/ndt/health', self.health_changed, 10)
-        self.timer = self.create_timer(0.2, self.check_navigation, clock=Clock(clock_type=ClockType.STEADY_TIME))
+        self.timer = self.create_timer(0.2, self.check_navigation)
         self.publish_ready(False)
 
     def map_changed(self, msg):
@@ -46,7 +43,9 @@ class Nav2Initializer(Node):
 
     def health_changed(self, msg):
         self.health = msg.data
-        self.last_health = time.monotonic()
+        now_ns = self.get_clock().now().nanoseconds
+        if now_ns > 0:
+            self.last_health_ns = now_ns
         if self.health in ('lost', 'initializing', 'relocalizing'):
             self.cancel_navigation()
 
@@ -70,11 +69,16 @@ class Nav2Initializer(Node):
                 client.call_async(request)
 
     def check_navigation(self):
-        heartbeat = time.monotonic() - self.last_health < 2.5
+        now_ns = self.get_clock().now().nanoseconds
+        if now_ns == 0:
+            self.publish_ready(False)
+            return
+        heartbeat = self.last_health_ns is not None and 0 <= now_ns - self.last_health_ns < 2_500_000_000
         try:
             tf = self.tf_buffer.lookup_transform('map', 'base_link', Time())
-            age = (self.get_clock().now() - Time.from_msg(tf.header.stamp)).nanoseconds * 1e-9
-            pose_fresh = tf.header.stamp.sec + tf.header.stamp.nanosec > 0 and -0.10 <= age < 0.85
+            stamp_ns = tf.header.stamp.sec * 1_000_000_000 + tf.header.stamp.nanosec
+            age = (now_ns - stamp_ns) * 1e-9
+            pose_fresh = stamp_ns > 0 and -0.10 <= age < 0.85
         except TransformException:
             pose_fresh = False
         ready = heartbeat and self.health == 'healthy' and self.has_map and pose_fresh
@@ -85,12 +89,12 @@ class Nav2Initializer(Node):
             elif ready:
                 self.cancelled = False
             return
-        if not ready or self.pending or time.monotonic() < self.next_start_attempt:
+        if not ready or self.pending or now_ns < self.next_start_ns:
             return
         if not self.client.service_is_ready():
             return
         self.pending = True
-        self.next_start_attempt = time.monotonic() + 3.0
+        self.next_start_ns = now_ns + 3_000_000_000
         request = ManageLifecycleNodes.Request()
         request.command = ManageLifecycleNodes.Request.STARTUP
         future = self.client.call_async(request)

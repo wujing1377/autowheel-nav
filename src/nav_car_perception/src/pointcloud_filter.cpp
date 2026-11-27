@@ -32,6 +32,8 @@ public:
 
     pub_ = create_publisher<sensor_msgs::msg::PointCloud2>(
       "/lidar_16/filtered_points", rclcpp::SensorDataQoS());
+    self_filtered_pub_ = create_publisher<sensor_msgs::msg::PointCloud2>(
+      "/lidar_16/points/self_filtered", rclcpp::SensorDataQoS());
     diagnostics_pub_ = create_publisher<diagnostic_msgs::msg::DiagnosticArray>("/diagnostics", 10);
     sub_ = create_subscription<sensor_msgs::msg::PointCloud2>(
       "/lidar_16/points", rclcpp::SensorDataQoS(),
@@ -112,6 +114,12 @@ private:
       }
       cropped->push_back(point);
     }
+    if (self_filtered_pub_->get_subscription_count() > 0) {
+      sensor_msgs::msg::PointCloud2 self_filtered;
+      pcl::toROSMsg(*cropped, self_filtered);
+      self_filtered.header = transformed.header;
+      self_filtered_pub_->publish(self_filtered);
+    }
     Cloud::Ptr filtered(new Cloud);
     pcl::VoxelGrid<pcl::PointXYZ> voxel;
     voxel.setLeafSize(voxel_size_, voxel_size_, voxel_size_);
@@ -147,6 +155,7 @@ private:
   rclcpp::Time last_input_stamp_{0, 0, RCL_ROS_TIME};
   rclcpp::Subscription<sensor_msgs::msg::PointCloud2>::SharedPtr sub_;
   rclcpp::Publisher<sensor_msgs::msg::PointCloud2>::SharedPtr pub_;
+  rclcpp::Publisher<sensor_msgs::msg::PointCloud2>::SharedPtr self_filtered_pub_;
   rclcpp::Publisher<diagnostic_msgs::msg::DiagnosticArray>::SharedPtr diagnostics_pub_;
   rclcpp::TimerBase::SharedPtr timer_;
   std::unique_ptr<tf2_ros::Buffer> tf_buffer_;

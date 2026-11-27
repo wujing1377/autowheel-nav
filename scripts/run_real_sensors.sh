@@ -11,4 +11,5 @@ source /opt/ros/jazzy/setup.bash
 source "$ROOT/install/setup.bash"
 set -u
 source "$ROOT/scripts/real_sensors_env.sh"
+export OMP_WAIT_POLICY=PASSIVE
 exec ros2 launch "$ROOT/scripts/real_sensors.launch.py" "$@"

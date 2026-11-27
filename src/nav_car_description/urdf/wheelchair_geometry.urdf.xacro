@@ -513,7 +513,7 @@
   <joint name="lidar_16_link_joint" type="fixed">
     <parent link="base_link" />
     <child link="lidar_16_link" />
-    <origin xyz="-0.16367699 0 1.3145342" rpy="0 0 0" />
+    <origin xyz="-0.16 0 1.32" rpy="0 0 0" />
   </joint>
   <link name="scan_left_link">
     <visual>
@@ -550,7 +550,7 @@
   <joint name="scan_left_link_joint" type="fixed">
     <parent link="base_link" />
     <child link="scan_left_link" />
-    <origin xyz="0.56692206 0.2685 0.41222868" rpy="0 0 3.1415927" />
+    <origin xyz="0.57 0.27 0.41" rpy="0 0 3.1415927" />
   </joint>
   <link name="scan_right_link">
     <visual>
@@ -587,6 +587,6 @@
   <joint name="scan_right_link_joint" type="fixed">
     <parent link="base_link" />
     <child link="scan_right_link" />
-    <origin xyz="0.56692206 -0.2685 0.41222868" rpy="0 0 0" />
+    <origin xyz="0.57 -0.27 0.41" rpy="0 0 0" />
   </joint>
 </robot>

@@ -1124,33 +1124,34 @@ class DriveCalibrator(Node):
             kind, duty = self.sequence[min(self.step_index, len(self.sequence) - 1)]
         else:
             kind, duty = 'manual', 0.0
-        marker = Marker()
-        marker.header.frame_id = 'base_link'
-        marker.header.stamp = self.get_clock().now().to_msg()
-        marker.ns = 'calibration_status'
-        marker.id = 0
-        marker.type = Marker.TEXT_VIEW_FACING
-        marker.action = Marker.ADD
-        marker.pose.position.z = 0.9
-        marker.pose.orientation.w = 1.0
-        marker.scale.z = 0.22
-        marker.color.r = 1.0 if self.exit_code else (0.95 if self.state == 'warmup' else 0.3)
-        marker.color.g = 0.3 if self.exit_code else 0.9
-        marker.color.b = 0.45 if self.state == 'warmup' else 0.3
-        marker.color.a = 1.0
-        marker.lifetime = rclpy.duration.Duration(seconds=0.5).to_msg()
         obstacle = ('%.2f' % self.obstacle_distance
                     if math.isfinite(self.obstacle_distance) else '--')
-        if self.state in ('wait_tf', 'warmup', 'await_a', 'releasing_joy', 'cooldown', 'locking_coast', 'locking_map') or not self.sequence:
-            marker.text = (
-                'CALIB %s | pushed %.1fm | KF %d | %s | obstacle %s m'
-                % (self.state, self.push_path_m, self.ndt_keyframes, self.motor_state, obstacle)
-            )
-        else:
-            marker.text = 'CALIB %d/%d %s %+.2f | %s | v %+.2f | obstacle %s m' % (
-                min(self.step_index + 1, len(self.sequence)), len(self.sequence),
-                kind, duty, self.state, self.fused_speed, obstacle)
-        self.status_pub.publish(marker)
+        if self.status_pub.get_subscription_count() > 0:
+            marker = Marker()
+            marker.header.frame_id = 'base_link'
+            marker.header.stamp = self.get_clock().now().to_msg()
+            marker.ns = 'calibration_status'
+            marker.id = 0
+            marker.type = Marker.TEXT_VIEW_FACING
+            marker.action = Marker.ADD
+            marker.pose.position.z = 0.9
+            marker.pose.orientation.w = 1.0
+            marker.scale.z = 0.22
+            marker.color.r = 1.0 if self.exit_code else (0.95 if self.state == 'warmup' else 0.3)
+            marker.color.g = 0.3 if self.exit_code else 0.9
+            marker.color.b = 0.45 if self.state == 'warmup' else 0.3
+            marker.color.a = 1.0
+            marker.lifetime = rclpy.duration.Duration(seconds=0.5).to_msg()
+            if self.state in ('wait_tf', 'warmup', 'await_a', 'releasing_joy', 'cooldown', 'locking_coast', 'locking_map') or not self.sequence:
+                marker.text = (
+                    'CALIB %s | pushed %.1fm | KF %d | %s | obstacle %s m'
+                    % (self.state, self.push_path_m, self.ndt_keyframes, self.motor_state, obstacle)
+                )
+            else:
+                marker.text = 'CALIB %d/%d %s %+.2f | %s | v %+.2f | obstacle %s m' % (
+                    min(self.step_index + 1, len(self.sequence)), len(self.sequence),
+                    kind, duty, self.state, self.fused_speed, obstacle)
+            self.status_pub.publish(marker)
 
         now_ns = self.get_clock().now().nanoseconds
         ready, ready_reason = self._can_start_calibration(now_ns)

@@ -4,6 +4,7 @@ import fcntl
 import json
 import math
 import os
+import shutil
 import socket
 import subprocess
 from pathlib import Path
@@ -35,7 +36,6 @@ from h30_calibration import Calibration, H30Serial, planar_fit, stationary_stats
 from hardware_transport import hardware_settings, require_native_ports, serial_defaults, serial_inventory
 from process_groups import ProcessGroup
 from sensor_probe import BASE_TOPICS, LOCALIZATION_TOPICS, SENSOR_TOPICS, record_command
-from throttle_calibration import angular_complete, combine, completed, linear_complete
 
 
 class Workflow:
@@ -83,12 +83,12 @@ class Workflow:
         self.scenario = None
         self.stop_latched = False
         self.base_connected = False
-        self.base_received = 0.0
+        self.base_received = None
         self.base_state = None
         self.joy_state = None
-        self.joy_received = 0.
+        self.joy_received = None
         self.joy_cal_state = None
-        self.joy_cal_received = 0.0
+        self.joy_cal_received = None
         self.trim_state = {'left_pm': 1000, 'right_pm': 1000, 'queried': False}
         self.hardware_link = None
         self.active_session_ports = None
@@ -96,7 +96,7 @@ class Workflow:
         self.sim_sensors = {'n10': True, 'gnss': True}
         self.sensor_ages = {}
         self.sensor_rates = {}
-        self.sensor_status_received = 0.0
+        self.sensor_status_received = None
         self.ndt_diag = {}
         self.ndt_history = deque(maxlen=60)
         self.ekf_diag = {}
@@ -117,13 +117,14 @@ class Workflow:
         self.geo_alignment = None
         self.gnss_reference_request = None
         self.map_reference = None
-        self.odom_received = 0.0
-        self.health_received = 0.0
+        self.odom_received = None
+        self.health_received = None
         self.cleanup = []
-        self.clock_received = 0.0
+        self.clock_received = None
+        self.clock_wall_received = 0.0
         self.sim_time = 0.0
-        self.pose_received = 0.0
-        self.imu_received = 0.0
+        self.pose_received = None
+        self.imu_received = None
         self.ndt_health = 'waiting'
         self.ndt_map_state = 'empty'
         self.navigation_ready = False
@@ -203,13 +204,30 @@ class Workflow:
         self.watchdog = threading.Thread(target=self.monitor, daemon=True)
         self.watchdog.start()
 
+    def ros_now(self):
+        ns = self.node.get_clock().now().nanoseconds
+        return ns * 1e-9 if ns > 0 else time.monotonic()
+
+    def fresh(self, stamp, window=3.0):
+        return stamp is not None and -0.10 <= (self.ros_now() - stamp) < window
+
+    @staticmethod
+    def io_low_prio(command):
+        return ['ionice', '-c', '2', '-n', '7', *command] if shutil.which('ionice') else command
+
+    def sim_gnss_antenna(self):
+        extrinsics = yaml.safe_load((self.root / 'src/nav_car_bringup/config/real_sensors.yaml').read_text())['extrinsics']
+        x, y, _ = extrinsics['gnss_link']['xyz']
+        return float(x), float(y)
+
     def on_clock(self, message):
         with self.lock:
             self.sim_time = message.clock.sec + message.clock.nanosec * 1e-9
-            self.clock_received = time.monotonic()
+            self.clock_received = self.sim_time
+            self.clock_wall_received = time.monotonic()
 
     def on_odom(self, _message):
-        self.odom_received = time.monotonic()
+        self.odom_received = self.ros_now()
 
     def on_fused_pose(self, message):
         if self.hand_push and message.header.frame_id == 'map':
@@ -220,12 +238,12 @@ class Workflow:
     def on_pose(self, message):
         with self.lock:
             if message.header.frame_id == 'map':
-                self.pose_received = time.monotonic()
+                self.pose_received = self.ros_now()
                 self.last_pose = message
 
     def on_imu(self, message):
         with self.lock:
-            self.imu_received = time.monotonic()
+            self.imu_received = self.ros_now()
             self.imu = message
 
     def on_h30(self, message):
@@ -242,12 +260,12 @@ class Workflow:
 
     def on_fix(self, message):
         with self.lock:
-            self.fix = (message, time.monotonic())
+            self.fix = (message, self.ros_now())
             client = self.clients['gnss_reference']
             if (self.geo_alignment is None or self.map_reference or self.gnss_reference_request
                     or self.fused_pose is None or self.ndt_health != 'healthy'
-                    or time.monotonic() - self.pose_received >= 3.0
-                    or time.monotonic() - self.imu_received >= 3.0 or self.fix_position() is None
+                    or not self.fresh(self.pose_received, 3.0)
+                    or not self.fresh(self.imu_received, 3.0) or self.fix_position() is None
                     or not client.service_is_ready()):
                 return
             reference = self.geo_alignment.align(message, self.yaw(self.imu.orientation), self.fused_pose)
@@ -287,7 +305,7 @@ class Workflow:
     def on_base(self, message):
         with self.lock:
             self.base_connected = message.data
-            self.base_received = time.monotonic()
+            self.base_received = self.ros_now()
 
     def on_base_state(self, message):
         with self.lock:
@@ -296,7 +314,7 @@ class Workflow:
     def on_joy_state(self, message):
         with self.lock:
             self.joy_state = message.data
-            self.joy_received = time.monotonic()
+            self.joy_received = self.ros_now()
 
     def on_joy_cal_state(self, message):
         try:
@@ -305,7 +323,7 @@ class Workflow:
             return
         with self.lock:
             self.joy_cal_state = data
-            self.joy_cal_received = time.monotonic()
+            self.joy_cal_received = self.ros_now()
 
     def on_trim(self, message):
         try:
@@ -326,7 +344,7 @@ class Workflow:
         with self.lock:
             self.sensor_ages = ages
             self.sensor_rates = rates
-            self.sensor_status_received = time.monotonic()
+            self.sensor_status_received = self.ros_now()
 
     def on_diagnostics(self, message):
         def parse_float(kv, key):
@@ -399,7 +417,7 @@ class Workflow:
         return math.atan2(2 * (q.w * q.z + q.x * q.y), 1 - 2 * (q.y * q.y + q.z * q.z))
 
     def fix_position(self):
-        if self.fix and time.monotonic() - self.fix[1] < 3.0:
+        if self.fix and self.fresh(self.fix[1], 3.0):
             msg = self.fix[0]
             if msg.status.status >= 0 and all(map(math.isfinite, (msg.latitude, msg.longitude))):
                 return msg.latitude, msg.longitude
@@ -415,12 +433,12 @@ class Workflow:
         return (reference['x'] + c * east + s * north,
                 reference['y'] - s * east + c * north)
 
-    @staticmethod
-    def campus_reference(origin):
+    def campus_reference(self, origin):
         c, s = math.cos(origin['yaw']), math.sin(origin['yaw'])
+        ax, ay = self.sim_gnss_antenna()
         return {'latitude': 32.0, 'longitude': 118.0, 'yaw': origin['yaw'],
                 'x': -c * origin['x'] - s * origin['y'], 'y': s * origin['x'] - c * origin['y'],
-                'antenna_x': 0.15, 'antenna_y': 0.0}
+                'antenna_x': ax, 'antenna_y': ay}
 
     def gnss_seed(self):
         if self.map_reference is None:
@@ -434,14 +452,14 @@ class Workflow:
                 'antenna_y': self.map_reference.get('antenna_y', 0.0)}
 
     def base_link_ready(self):
-        return self.base_connected and time.monotonic() - self.base_received < 2.0
+        return self.base_connected and self.fresh(self.base_received, 2.0)
 
     def hardware_blocker(self):
         config = self.hardware_link
         if config and config['source'] == 'sensors':
             if not self.active_session_ports:
                 return ''
-            imu_ok = time.monotonic() - self.imu_received < 3.0
+            imu_ok = self.fresh(self.imu_received, 3.0)
             c16_ok = (not self.active_c16) or self.sensor_online('c16')
             return '' if (imu_ok and c16_ok) else '等待 C16 和 IMU 数据'
         if config and config['source'] == 'qemu':
@@ -452,7 +470,7 @@ class Workflow:
             return '等待 ESP32 串口握手。'
         if config and not config.get('track_m'):
             return '启动任务前需要填写实测轮距。退出环境后可修改。'
-        if time.monotonic() - self.imu_received >= 3.0 or not self.sensor_online('c16'):
+        if not self.fresh(self.imu_received, 3.0) or not self.sensor_online('c16'):
             return '等待 IMU 和 3D 雷达数据。'
         if config and 'n10_right' in config.get('sensor_ports', {}) and not all(
                 self.sensor_online(key) for key in ('n10', 'n10_right')):
@@ -461,7 +479,9 @@ class Workflow:
 
     def sensor_online(self, key):
         age = self.sensor_ages.get(key)
-        return isinstance(age, (int, float)) and time.monotonic() - self.sensor_status_received + age < 4.0
+        return (self.sensor_status_received is not None
+                and isinstance(age, (int, float))
+                and (self.ros_now() - self.sensor_status_received) + age < 4.0)
 
     def hardware_inventory(self):
         try:
@@ -473,7 +493,7 @@ class Workflow:
     def on_health(self, message):
         with self.lock:
             self.ndt_health = message.data
-            self.health_received = time.monotonic()
+            self.health_received = self.ros_now()
 
     def on_map_state(self, message):
         with self.lock:
@@ -565,23 +585,6 @@ class Workflow:
         self._artifacts_at = now
         return result
 
-    def experiment_result(self, session):
-        if not session:
-            return None
-        try:
-            path = self.path(session) / 'drive.json'
-            result = json.loads(path.read_text())
-        except (OSError, ValueError):
-            return None
-        if 'experiment' not in result:
-            return None
-        return {
-            **result['experiment'],
-            'samples': [{key: row.get(key) for key in (
-                'kind', 'duty', 'status', 'ending', 'speed_mps', 'angular_speed_radps',
-                'stop_time_s', 'stop_distance_m', 'stop_angle_rad')} for row in result['samples']],
-        }
-
     def session_page(self):
         with self.lock:
             if not self.session_open:
@@ -601,15 +604,15 @@ class Workflow:
 
     def snapshot(self):
         with self.lock:
-            now = time.monotonic()
+            now_ros = self.ros_now()
             world = {'kind': 'hardware' if self.hardware else 'simulation', 'status': self.world_status,
                      'id': self.world_id, 'scenarios': self.SCENARIOS, 'links': self.links,
                      'gui_open': bool(self.world_processes.get('gui') and self.world_processes['gui'].process.poll() is None),
                      'base_connected': self.base_link_ready() if self.hardware else self.world_status == 'running',
-                     'sensors_fresh': now - self.imu_received < 3.0}
+                     'sensors_fresh': self.fresh(self.imu_received, 3.0)}
             blocker = self.hardware_blocker() if self.hardware else ''
             world['ready'] = self.world_status == 'running' and not blocker
-            joy_state = self.joy_state if now - self.joy_received < 2.0 else None
+            joy_state = self.joy_state if self.fresh(self.joy_received, 2.0) else None
             sensor_links = {key: self.sensor_online(key) for key in ('c16', 'n10', 'n10_right', 'imu', 'gnss')}
             if self.hardware:
                 world.update(hardware=self.hardware_link, task_blocker=blocker, base_state=self.base_state,
@@ -634,14 +637,15 @@ class Workflow:
                     *(('n10', 'n10_right') if self.sim_sensors.get('n10', True) else ()),
                     *(('gnss',) if self.sim_sensors.get('gnss', True) else ()),
                 ]
+            sensors_fresh = self.fresh(self.imu_received, 3.0) and (self.hardware or self.clock_received is not None)
             payload = {'enabled': True, 'environment': world, 'gnss_seed': self.gnss_seed(),
                        'active_sensors': active_sensors,
                        'saved_map': self.session + '/map' if self.saved and self.module == 'mapping' else None, 'module': self.module, 'status': self.status, 'busy': self.busy,
                        'error': self.error, 'session': self.session, 'session_open': self.session_open,
                        'action': self.action, 'saved': self.saved,
                        'ndt_health': self.ndt_health, 'keyframes': self.keyframes, 'navigation_ready': self.navigation_ready,
-                       'sensors_fresh': (self.hardware or now - self.clock_received < 3.0) and now - self.imu_received < 3.0,
-                       'pose_fresh': now - self.pose_received < 3.0, 'sim_time_s': self.sim_time,
+                       'sensors_fresh': sensors_fresh,
+                       'pose_fresh': self.fresh(self.pose_received, 3.0), 'sim_time_s': self.sim_time,
                        'pose': ([self.last_pose.pose.pose.position.x, self.last_pose.pose.pose.position.y,
                                  self.yaw(self.last_pose.pose.pose.orientation)]
                                 if self.last_pose else None),
@@ -656,14 +660,15 @@ class Workflow:
                        'geographic_bearing_deg': (
                            GeoReference.bearing(self.map_reference, self.fused_pose[2])
                            if self.geo_alignment and self.map_reference and self.fused_pose
-                           and now - self.pose_received < 3.0 and self.ndt_health == 'healthy' else None),
+                           and self.fresh(self.pose_received, 3.0) and self.ndt_health == 'healthy' else None),
                        'settings': dict(self.settings), 'selected_artifact': self.selected_artifact,
                        'telemetry': {
                            'ndt': {
                                **self.ndt_diag,
                                'health': self.ndt_health,
                                'map_state': self.ndt_map_state,
-                               'pose_age_ms': round((now - self.pose_received) * 1000.0, 1) if self.pose_received else None,
+                               'pose_age_ms': round(max(0.0, (now_ros - self.pose_received) * 1000.0), 1)
+                               if self.pose_received is not None else None,
                                'history': list(self.ndt_history),
                            },
                            'ekf': dict(self.ekf_diag),
@@ -673,8 +678,9 @@ class Workflow:
                                    'hz': (round(self.sensor_rates[key], 1)
                                           if isinstance(self.sensor_rates.get(key), (int, float))
                                           and math.isfinite(self.sensor_rates[key]) else None),
-                                   'age_s': (round(now - self.sensor_status_received + self.sensor_ages[key], 2)
-                                             if isinstance(self.sensor_ages.get(key), (int, float))
+                                   'age_s': (round(max(0.0, now_ros - self.sensor_status_received + self.sensor_ages[key]), 2)
+                                             if self.sensor_status_received is not None
+                                             and isinstance(self.sensor_ages.get(key), (int, float))
                                              and math.isfinite(self.sensor_ages[key]) else None),
                                }
                                for key in ('c16', 'n10', 'n10_right', 'imu', 'gnss')
@@ -685,8 +691,7 @@ class Workflow:
                                'stop_latched': self.stop_latched,
                                'trim': dict(self.trim_state),
                            },
-                       },
-                       'experiment_result': self.experiment_result(self.session) if self.module == 'calibration' else None}
+                       }}
         payload['artifacts'] = self.artifacts()
         access = self.access_info()
         payload['access_urls'] = access['urls']
@@ -842,7 +847,7 @@ class Workflow:
         with self.lock:
             self.cleanup = results
             self.status = 'idle'
-            self.pose_received = 0.0
+            self.pose_received = None
             self.navigation_ready = False
             self.last_pose = self.map_reference = None
             self.fused_pose = None
@@ -852,8 +857,9 @@ class Workflow:
                 self.active_c16 = False
                 self.sensor_ages = {}
                 self.sensor_rates = {}
-                self.sensor_status_received = 0.0
-                self.imu_received = self.h30_received = 0.0
+                self.sensor_status_received = None
+                self.imu_received = None
+                self.h30_received = 0.0
                 self.imu = self.fix = None
             if imu_session:
                 self.imu_calibration = None
@@ -866,17 +872,17 @@ class Workflow:
         if remaining:
             raise RuntimeError('owned session processes still alive; cannot start another module')
 
-    def start_process(self, command, name, environment):
-        process = ProcessGroup(command, self.root, self.path(self.session) / (name + '.log'), environment)
+    def start_process(self, command, name, environment, nice=None):
+        process = ProcessGroup(command, self.root, self.path(self.session) / (name + '.log'), environment, nice=nice)
         self.processes.append((name, process))
 
-    def start_world_process(self, command, name, environment=None, stop_through_stdin=False):
+    def start_world_process(self, command, name, environment=None, stop_through_stdin=False, nice=None):
         if name in self.world_processes:
             self.world_processes[name].stop(grace=5.0)
             del self.world_processes[name]
         env = environment or {**os.environ, 'ROS_LOG_DIR': str(self.world_dir / 'ros')}
         self.world_processes[name] = ProcessGroup(command, self.root, self.world_dir / (name + '.log'), env,
-                                                  stop_through_stdin=stop_through_stdin)
+                                                  stop_through_stdin=stop_through_stdin, nice=nice)
 
     def open_gazebo(self):
         if self.hardware or self.world_status not in ('starting', 'running'):
@@ -885,10 +891,10 @@ class Workflow:
         if gui and gui.process.poll() is None:
             return
         config = Path(get_package_share_directory('nav_car_gazebo')) / 'config/gui.config'
-        env = {**os.environ, 'ROS_LOG_DIR': str(self.world_dir / 'ros')}
+        env = {**os.environ, 'OMP_WAIT_POLICY': 'PASSIVE', 'ROS_LOG_DIR': str(self.world_dir / 'ros')}
         # WSL's D3D12 GUI context can crash independently from GPU LiDAR rendering.
         if Path('/mnt/wslg').is_dir():
-            env.update(GALLIUM_DRIVER='llvmpipe', LIBGL_ALWAYS_SOFTWARE='1')
+            env.update(GALLIUM_DRIVER='llvmpipe', LIBGL_ALWAYS_SOFTWARE='1', LP_NUM_THREADS='2')
         elif os.environ.get('NAV_CAR_DESKTOP_SERVICE') == '1':
             desktop = subprocess.run(['systemctl', '--user', 'show-environment'],
                                      check=True, capture_output=True, text=True, timeout=3)
@@ -898,7 +904,7 @@ class Workflow:
                     env[name] = value
             if not env.get('DISPLAY'):
                 raise RuntimeError('请先登录工控机桌面，再打开 Gazebo 窗口')
-        self.start_world_process(['gz', 'sim', '-g', '--gui-config', str(config)], 'gui', env)
+        self.start_world_process(['gz', 'sim', '-g', '--gui-config', str(config)], 'gui', env, nice=10)
 
     def read_imu_firmware(self, imu_port):
         import serial
@@ -1062,19 +1068,21 @@ class Workflow:
             self.active_c16 = c16_enabled
             self.sensor_ages = {}
             self.sensor_rates = {}
-            self.sensor_status_received = 0.0
-            self.imu_received = self.h30_received = 0.0
+            self.sensor_status_received = None
+            self.imu_received = None
+            self.h30_received = 0.0
         if c16_enabled and subprocess.run(
             ['ping', '-c', '1', '-W', '1', '192.168.1.200'],
             stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
         ).returncode != 0:
             raise RuntimeError('C16 雷达未连接或未上电（192.168.1.200 不可达）')
-        environment = {**os.environ, 'ROS_LOG_DIR': str((self.world_dir or self.root / 'log') / 'ros')}
+        environment = {**os.environ, 'OMP_WAIT_POLICY': 'PASSIVE',
+                       'ROS_LOG_DIR': str((self.world_dir or self.root / 'log') / 'ros')}
         self.start_hardware_sensors(ports, environment, c16_enabled=c16_enabled)
         if module == 'imu_calibration':
             self.wait(lambda: time.monotonic() - self.h30_received < 2.0, 12.0, 'H30 原始磁场数据')
         else:
-            self.wait(lambda: time.monotonic() - self.imu_received < 3.0 and (not c16_enabled or self.sensor_online('c16')),
+            self.wait(lambda: self.fresh(self.imu_received, 3.0) and (not c16_enabled or self.sensor_online('c16')),
                       20.0, 'C16 和 IMU 数据')
 
     def start_h30(self, port, environment=None):
@@ -1101,7 +1109,7 @@ class Workflow:
     def start_environment(self, scenario, gui=True, hardware=None):
         if self.world_status == 'error':
             self.stop_environment()
-        if not self.hardware and time.monotonic() - self.clock_received < 3.0:
+        if not self.hardware and time.monotonic() - self.clock_wall_received < 3.0:
             raise RuntimeError('此 ROS 域已有仿真在运行')
         self.claim_environment()
         with self.lock:
@@ -1111,7 +1119,7 @@ class Workflow:
             self.hardware_link = hardware
         self.world_dir = self.root / 'log/workflow_environments' / self.world_id
         self.world_dir.mkdir(parents=True, exist_ok=False)
-        environment = {**os.environ, 'ROS_LOG_DIR': str(self.world_dir / 'ros')}
+        environment = {**os.environ, 'OMP_WAIT_POLICY': 'PASSIVE', 'ROS_LOG_DIR': str(self.world_dir / 'ros')}
         if self.hardware:
             self.start_hardware(hardware, environment)
         else:
@@ -1120,6 +1128,7 @@ class Workflow:
                 # Mesa d3d12 EGL PBuffer crashes Ogre2 headless rendering on WSL when renderD128 is restricted.
                 environment.pop('GALLIUM_DRIVER', None)
                 environment['LIBGL_ALWAYS_SOFTWARE'] = '1'
+                environment['LP_NUM_THREADS'] = '4'
             environment.update(NAV_CAR_KINEMATIC='0', NAV_CAR_URDF_OUTPUT=str(self.world_dir / 'robot.urdf'),
                 NAV_CAR_GZ_HEADLESS='1' if headless else '0',
                 GZ_SIM_SYSTEM_PLUGIN_PATH=str(self.root / 'install/nav_car_gazebo/lib') + ':' +
@@ -1131,15 +1140,15 @@ class Workflow:
                                       *(['calibration:=' + str(sim_cal)] if sim_cal else []),
                                       *[f'spawn_{k}:={v}' for k, v in origin.items()]],
                                      'gazebo', environment)
-            self.wait(lambda: time.monotonic() - self.clock_received < 3.0 and
-                              time.monotonic() - self.imu_received < 3.0, 100.0, 'Gazebo sensors')
+            self.wait(lambda: time.monotonic() - self.clock_wall_received < 3.0 and
+                              self.fresh(self.imu_received, 3.0), 100.0, 'Gazebo sensors')
             self.start_world_process(['python3', str(self.root / 'scripts/lidar_self_filter.py'),
                                       '--ros-args', '-p', 'use_sim_time:=true'],
                                      'self-filter', environment)
             self.start_world_process(['python3', str(self.root / 'scripts/real_sensors_node.py'),
                                       '--sim', '--ros-args', '-p', 'use_sim_time:=true'],
                                      'sim-sensors', environment)
-            self.wait(lambda: time.monotonic() - self.sensor_status_received < 3.0, 15.0, '仿真传感器自滤波与状态')
+            self.wait(lambda: self.sensor_status_received is not None, 15.0, '仿真传感器自滤波与状态')
             self.imu_heading_origin = self.yaw(self.imu.orientation)
             if gui:
                 self.open_gazebo()
@@ -1165,17 +1174,18 @@ class Workflow:
         with self.lock:
             self.world_status = 'error' if failure else 'idle'
             self.world_id = self.world_id if failure else None
-            self.clock_received = self.imu_received = 0.0
+            self.clock_received = self.imu_received = None
+            self.clock_wall_received = 0.0
             self.h30_received = 0.0
             self.imu_firmware = None
             self.sim_time = 0.0
             self.fix = self.imu = None
             self.imu_heading_origin = None
             self.base_connected = False
-            self.base_received = 0.0
+            self.base_received = None
             self.base_state = None
             self.sensor_ages = {}
-            self.sensor_status_received = 0.0
+            self.sensor_status_received = None
             if not failure:
                 self.hardware_link = None
                 self.session_open = False
@@ -1193,8 +1203,9 @@ class Workflow:
         if fix is None or self.imu is None or self.imu_heading_origin is None:
             return None
         heading = self.SCENARIOS[self.scenario]['spawn']['yaw'] + self.yaw(self.imu.orientation) - self.imu_heading_origin
-        return {'latitude': fix[0], 'longitude': fix[1], 'yaw': heading, 'x': 0.15, 'y': 0.0,
-                'antenna_x': 0.15, 'antenna_y': 0.0}
+        ax, ay = self.sim_gnss_antenna()
+        return {'latitude': fix[0], 'longitude': fix[1], 'yaw': heading, 'x': ax, 'y': ay,
+                'antenna_x': ax, 'antenna_y': ay}
 
     def activate_map_server(self):
         self.wait(lambda: self.clients['map_state'].service_is_ready()
@@ -1220,7 +1231,7 @@ class Workflow:
         raise RuntimeError('地图服务未完成加载和激活')
 
     def wait_for_localization_input(self):
-        self.wait(lambda: self.health_received > 0.0 and time.monotonic() - self.odom_received < 2.0,
+        self.wait(lambda: self.health_received is not None and self.fresh(self.odom_received, 2.0),
                   35.0, '等待定位器和里程计就绪')
 
     def seed_handoff(self, pose):
@@ -1236,9 +1247,9 @@ class Workflow:
         map_base = None
         origin = self.SCENARIOS[self.scenario]['spawn'] if self.scenario else {'x': 0.0, 'y': 0.0, 'yaw': 0.0}
         reference = None
-        pose = self.last_pose if handoff and time.monotonic() - self.pose_received < 3.0 else None
+        pose = self.last_pose if handoff and self.fresh(self.pose_received, 3.0) else None
         previous_stop = self.stop_latched
-        self.odom_received = 0.0
+        self.odom_received = None
         previous_stage = bool(self.processes)
         if handoff and pose is None:
             raise RuntimeError('当前建图位姿不可用，请载入地图后重新定位')
@@ -1258,7 +1269,7 @@ class Workflow:
                 if row['environment'] == 'simulation':
                     reference = self.campus_reference(origin)
         self.stop_stage(stop_sensors=False)
-        self.odom_received = self.health_received = 0.0
+        self.odom_received = self.health_received = None
         if module == 'mapping' and not hand_push:
             reference = self.mapping_reference()
         geo_alignment = None
@@ -1292,7 +1303,7 @@ class Workflow:
             self.settings = dict(settings)
             self.selected_artifact = selected or None
             self.error, self.saved = '', False
-            self.pose_received = 0.0
+            self.pose_received = None
             self.map_reference = reference
             self.ndt_health, self.ndt_map_state, self.keyframes, self.calibration_state = 'waiting', 'empty', 0, None
             self.ndt_diag = {}
@@ -1300,6 +1311,7 @@ class Workflow:
             self.ndt_history.clear()
             self.navigation_ready = False
         environment = dict(os.environ)
+        environment['OMP_WAIT_POLICY'] = 'PASSIVE'
         environment['ROS_LOG_DIR'] = str(run / 'ros')
         environment['NAV_CAR_KINEMATIC'] = '0'
         environment['NAV_CAR_URDF_OUTPUT'] = str(run / 'nav_car.urdf')
@@ -1330,8 +1342,8 @@ class Workflow:
                 raise RuntimeError('底盘标定服务无响应')
             if not response.results[0].successful:
                 raise RuntimeError(response.results[0].reason or '无法加载车辆标定')
-        self.start_process(record_command(run / 'bag', topics, (*clock_args, '--include-hidden-topics')),
-                           'bag', environment)
+        self.start_process(self.io_low_prio(record_command(run / 'bag', topics, (*clock_args, '--include-hidden-topics'))),
+                           'bag', environment, nice=10)
         base = self.path(map_base) if map_base else run / 'map'
         (run / 'ekf_map_origin.yaml').write_text(yaml.safe_dump(
             {'core_ekf': {'ros__parameters': self.gnss_parameters(reference)}}))
@@ -1374,7 +1386,7 @@ class Workflow:
             launch_settings.append(f'nav_params_file:={config_file}')
         if module == 'mapping':
             launch_settings.extend(f'{key}:={settings[key]}' for key in ('grid_min_obstacle_height', 'grid_max_obstacle_height'))
-        launch_settings.append('pointcloud_input:=/lidar_16/points/self_filtered')
+        launch_settings.append('pointcloud_input:=/lidar_16/points')
         if self.hardware:
             ports = self.active_session_ports or (self.hardware_link or {}).get('sensor_ports', {})
             launch_settings.append(f"ekf_gnss:={str('gnss' in ports).lower()}")
@@ -1386,40 +1398,25 @@ class Workflow:
             'mode:=' + ('localization' if module == 'navigation' else module),
             'use_nav:=' + str(use_nav).lower(), 'use_rviz:=false', 'start_sim:=false',
             'use_sim_time:=' + ros_clock,
-            'use_octomap:=' + str(module == 'calibration' and not hand_push).lower(),
+            'use_octomap:=false',
             'use_map_server:=' + str(module == 'navigation').lower(), 'manage_saved_map:=false',
             'autosave_interval:=0.0',
             'spawn_x:=' + str(origin['x']), 'spawn_y:=' + str(origin['y']), 'spawn_yaw:=' + str(origin['yaw']),
             'map_path:=' + str(base) + '.pcd', 'grid_path:=' + str(base), 'grid_yaml:=' + str(base) + '.yaml',
             'ekf_config:=' + str(run / 'ekf_map_origin.yaml'), *launch_settings,
-            *(['calibration:=' + str(self.path(calibration))] if calibration else [])], 'launch', environment)
+            *(['calibration:=' + str(self.path(calibration))] if calibration else [])], 'launch', environment, nice=-5)
         if module == 'navigation':
             self.activate_map_server()
             self.wait_for_localization_input()
         else:
-            self.wait(lambda: self.ndt_health == 'healthy' and time.monotonic() - self.pose_received < 3.0,
+            self.wait(lambda: self.ndt_health == 'healthy' and self.fresh(self.pose_received, 3.0),
                       60.0, 'local map seed')
         if use_nav:
             self.start_process(['ros2', 'run', 'nav_car_control', 'web_navigation', '--ros-args',
                 '-p', 'use_sim_time:=' + ros_clock, '-p', 'require_navigation_ready:=true',
                 '-p', 'require_known_goal:=' + str(module == 'mapping').lower()],
                 'navigation', environment)
-        if module == 'calibration' and not hand_push:
-            hardware_settings = []
-            if self.hardware:
-                response = self.request_service('motor_get', GetParameters.Request(names=['track_m']), 6.0)
-                track = response.values[0].double_value if response and response.values else 0.0
-                if not math.isfinite(track) or track <= 0.0:
-                    raise RuntimeError('请先在底盘参数文件中配置实测轮距 track_m')
-                hardware_settings = ['-p', 'simulated:=false', '-p', f'wheel_track:={track}']
-            self.start_process(['ros2', 'run', 'nav_car_control', 'drive_calibrator', '--ros-args',
-                '-p', 'use_sim_time:=' + ros_clock, '-p', 'exit_on_done:=false',
-                '-p', 'output_path:=' + str(run / 'drive.json'),
-                *hardware_settings,
-                *[arg for key, value in (experiment or {}).items() for arg in ('-p', f'{key}:={value}')]],
-                'calibrator', environment)
-            self.wait(lambda: self.calibration_state is not None, 20.0, 'calibration interface')
-        elif drive_session:
+        if drive_session:
             if self.hardware:
                 response = self.request_service('motor_get', GetParameters.Request(names=['track_m']), 6.0)
                 track = response.values[0].double_value if response and response.values else 0.0
@@ -1476,31 +1473,6 @@ class Workflow:
             if not was_stopped:
                 self.service('stop', False)
 
-    @staticmethod
-    def experiment_settings(settings):
-        defaults = {'halving_iterations': 5, 'max_segment_distance': 5.0,
-                    'max_segment_angle': math.tau, 'max_on_time': 5.0,
-                    'sim_push_speed': 0.9, 'sim_push_distance': 3.0,
-                    'max_lateral_error': 0.75}
-        if not isinstance(settings, dict) or set(settings) - defaults.keys():
-            raise ValueError('invalid calibration experiment fields')
-        values = {**defaults, **settings}
-        if type(values['halving_iterations']) is not int or not 0 <= values['halving_iterations'] <= 10:
-            raise ValueError('halving iterations must be an integer from 0 to 10')
-        for key in ('max_segment_distance', 'max_segment_angle', 'max_on_time', 'sim_push_speed', 'sim_push_distance',
-                    'max_lateral_error'):
-            value = values[key]
-            if type(value) not in (int, float) or not math.isfinite(value) or value <= 0:
-                raise ValueError(f'{key} must be positive and finite')
-            values[key] = float(value)
-        if values['max_segment_distance'] <= 0.5:
-            raise ValueError('max_segment_distance must be greater than 0.5 m')
-        if not 0.15 <= values['max_lateral_error'] <= 3.0:
-            raise ValueError('跑道允许侧偏须在 0.15–3.0 m 之间')
-        if not 0.2 <= values['sim_push_speed'] <= 1.2 or values['sim_push_distance'] < 1.2:
-            raise ValueError('手推速度应为 0.2–1.2 m/s，往返单程至少 1.2 m')
-        return values
-
     def default_sprint_duty(self):
         return 0.60
 
@@ -1540,7 +1512,7 @@ class Workflow:
         angular_curve = analysis.get('angular_curve') or []
         segments = cal.get('segments') or []
         pose = self.last_pose.pose.pose if self.last_pose else None
-        joy_cal = self.joy_cal_state if time.monotonic() - self.joy_cal_received < 2.0 else cal.get('joy_cal')
+        joy_cal = self.joy_cal_state if self.fresh(self.joy_cal_received, 2.0) else cal.get('joy_cal')
         has_measured = any(row.get('duty', 0) > 0 and row.get('speed_mps', 0) > 0 for row in curve)
         return {
             'phase': 'manual',
@@ -1579,7 +1551,7 @@ class Workflow:
             return '等待底盘连接或解除停止'
         if self.base_state == 'ESTOP_OPEN':
             return '急停跳线已拔出（蓝灯闪烁），请插回急停跳线'
-        if time.monotonic() - self.joy_received >= 2.0 or self.joy_state is None:
+        if not self.fresh(self.joy_received, 2.0) or self.joy_state is None:
             return '等待手柄状态'
         return ''
 
@@ -1738,8 +1710,9 @@ class Workflow:
         with self.lock:
             self.session = str(directory.relative_to(self.root))
             self.module, self.status = 'imu_calibration', 'starting'
-        environment = {**os.environ, 'ROS_LOG_DIR': str(directory / 'ros')}
-        self.start_process(record_command(directory / 'bag', (*SENSOR_TOPICS, *BASE_TOPICS)), 'bag', environment)
+        environment = {**os.environ, 'OMP_WAIT_POLICY': 'PASSIVE', 'ROS_LOG_DIR': str(directory / 'ros')}
+        self.start_process(self.io_low_prio(record_command(directory / 'bag', (*SENSOR_TOPICS, *BASE_TOPICS))),
+                           'bag', environment, nice=10)
         with self.lock:
             self.imu_calibration = Calibration(directory, ports['imu'])
             self.imu_calibration.latest = self.h30_received
@@ -1764,8 +1737,9 @@ class Workflow:
         extra = () if self.hardware else ('--use-sim-time',)
         if not self.hardware:
             topics = (*topics, '/clock')
-        environment = {**os.environ, 'ROS_LOG_DIR': str(directory / 'ros')}
-        self.start_process(record_command(directory / 'bag', topics, extra), 'bag', environment)
+        environment = {**os.environ, 'OMP_WAIT_POLICY': 'PASSIVE', 'ROS_LOG_DIR': str(directory / 'ros')}
+        self.start_process(self.io_low_prio(record_command(directory / 'bag', topics, extra)),
+                           'bag', environment, nice=10)
         with self.lock:
             self.status, self.session_open = 'running', True
 
@@ -1860,7 +1834,7 @@ class Workflow:
                                                               'scenario', 'gui', 'name', 'hardware', 'north', 'sensors'}:
             raise ValueError('invalid workflow request fields')
         action = payload.get('action')
-        stage_starts = ('start_calibration', 'start_mapping', 'start_navigation', 'start_hand_push')
+        stage_starts = ('start_mapping', 'start_navigation')
         starts = (*stage_starts, 'start_imu_calibration', 'start_drive_calibration')
         tasks = (*stage_starts, 'handoff_navigation')
         worlds = ('start_environment', 'attach_hardware', 'stop_environment', 'open_gazebo')
@@ -1877,8 +1851,6 @@ class Workflow:
                 raise ValueError('无效的 Gazebo 窗口选项')
         if action == 'attach_hardware' and not self.hardware:
             raise ValueError('请进入硬件启动台')
-        if action == 'start_hand_push' and not self.hardware:
-            raise ValueError('油门标定需要实车传感器')
         if 'hardware' in payload:
             if not self.hardware or action not in ('start_environment', 'attach_hardware'):
                 raise ValueError('硬件选项仅适用于连接硬件')
@@ -1889,9 +1861,7 @@ class Workflow:
                 raise ValueError('地图名称最多 80 个字符')
         if not isinstance(payload.get('artifact', ''), str):
             raise ValueError('artifact must be a listed project path')
-        if action == 'start_calibration':
-            payload = {**payload, 'experiment': self.experiment_settings(payload.get('experiment', {}))}
-        elif action in ('drive_start_linear', 'drive_start_angular'):
+        if action in ('drive_start_linear', 'drive_start_angular'):
             payload = {**payload, 'experiment': self.drive_settings(payload.get('experiment', {}), self.default_sprint_duty())}
         elif 'experiment' in payload:
             raise ValueError('experiment settings apply to calibration only')
@@ -1963,7 +1933,7 @@ class Workflow:
                 if not self.session_open or self.status != 'running' or self.module != 'mapping':
                     raise RuntimeError('请先启动建图')
                 if action == 'handoff_navigation':
-                    if not self.saved or time.monotonic() - self.pose_received >= 3.0:
+                    if not self.saved or not self.fresh(self.pose_received, 3.0):
                         raise RuntimeError('请先保存当前地图并确认车辆位姿可用')
                     payload = {**payload, 'artifact': self.session + '/map'}
             if action == 'set_navigation_speed' and (
@@ -1996,13 +1966,9 @@ class Workflow:
                 self.run_drive_action(action, payload.get('experiment'))
             elif action in self.IMU_ACTIONS:
                 self.run_imu_action(action, payload.get('north', False))
-            elif action == 'start_hand_push':
-                self.start_stage('calibration', '', experiment={}, hand_push=True)
-                with self.lock:
-                    self.session_open = True
             elif action == 'start_manual':
                 self.start_manual_session()
-            elif action in ('start_calibration', 'start_mapping', 'start_navigation', 'handoff_navigation'):
+            elif action in ('start_mapping', 'start_navigation', 'handoff_navigation'):
                 handoff = action == 'handoff_navigation'
                 mod = 'navigation' if handoff else action[6:]
                 if not handoff:
@@ -2038,7 +2004,7 @@ class Workflow:
                     self.stop_environment()
                 except Exception as cleanup_error:
                     self.emit('cleanup_failed', message=str(cleanup_error))
-            elif failed_action in ('start_calibration', 'start_mapping', 'start_navigation', 'start_hand_push',
+            elif failed_action in ('start_mapping', 'start_navigation',
                                    'start_imu_calibration', 'start_drive_calibration', 'start_manual',
                                    'handoff_navigation'):
                 try:

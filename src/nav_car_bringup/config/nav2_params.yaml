@@ -99,16 +99,16 @@ controller_server:
     # Diff-drive MPPI local trajectory controller.
     FollowPath:
       plugin: "nav2_mppi_controller::MPPIController"
-      time_steps: 56
+      time_steps: 48
       model_dt: 0.05
-      batch_size: 1600
-      iteration_count: 2
+      batch_size: 1000
+      iteration_count: 1
       motion_model: "DiffDrive"
       vx_max: 0.50
       vx_min: -0.20
       vx_std: 0.28
       wz_max: 1.20
-      wz_std: 0.55
+      wz_std: 0.60
       ax_max: 2.50
       ax_min: -2.50
       az_max: 4.50

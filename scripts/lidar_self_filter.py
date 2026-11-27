@@ -8,8 +8,7 @@ from rclpy.executors import ExternalShutdownException
 from rclpy.node import Node
 from rclpy.qos import qos_profile_sensor_data
 from rclpy.time import Time
-from sensor_msgs.msg import LaserScan, PointCloud2
-from sensor_msgs_py.point_cloud2 import create_cloud, read_points
+from sensor_msgs.msg import LaserScan
 from tf2_ros import Buffer, TransformException, TransformListener
 
 
@@ -32,14 +31,11 @@ class LidarSelfFilter(Node):
         self.tf = Buffer()
         self.listener = TransformListener(self.tf, self)
         self.subscriptions_list = []
-        for topic, sensor_key, kind, filter_message in (
-                ('/lidar_16/points', 'lidar_16', PointCloud2, self.filter_cloud),
-                ('/scan_left', 'scan_left', LaserScan, self.filter_scan),
-                ('/scan_right', 'scan_right', LaserScan, self.filter_scan)):
-            publisher = self.create_publisher(kind, topic + '/self_filtered', qos_profile_sensor_data)
+        for topic, sensor_key in (('/scan_left', 'scan_left'), ('/scan_right', 'scan_right')):
+            publisher = self.create_publisher(LaserScan, topic + '/self_filtered', qos_profile_sensor_data)
             self.subscriptions_list.append(self.create_subscription(
-                kind, topic,
-                lambda msg, fn=filter_message, pub=publisher, key=sensor_key: self.forward(msg, fn, pub, key),
+                LaserScan, topic,
+                lambda msg, pub=publisher, key=sensor_key: self.forward(msg, self.filter_scan, pub, key),
                 qos_profile_sensor_data))
 
     def inside(self, points, frame):
@@ -54,14 +50,6 @@ class LidarSelfFilter(Node):
         translation = transform.translation
         body = points @ rotation.T + [translation.x, translation.y, translation.z]
         return ((body >= self.minimum) & (body <= self.maximum)).all(axis=1)
-
-    def filter_cloud(self, msg, sensor_key='lidar_16'):
-        raw = read_points(msg)
-        xyz = np.column_stack([raw[axis] for axis in ('x', 'y', 'z')])
-        min_range = self.min_ranges.get(sensor_key, 0.0)
-        too_close = np.sum(xyz * xyz, axis=1) <= min_range * min_range if min_range > 0.0 else False
-        keep = (~too_close) & (~self.inside(xyz, msg.header.frame_id))
-        return create_cloud(msg.header, msg.fields, raw[keep], point_step=msg.point_step)
 
     def filter_scan(self, msg, sensor_key='scan_left'):
         ranges = np.array(msg.ranges, dtype=np.float32)

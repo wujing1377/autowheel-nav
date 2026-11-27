@@ -17,13 +17,22 @@ def live_group_pids(group):
     return found
 
 
+def _apply_nice(nice):
+    try:
+        os.nice(nice)
+    except OSError:
+        pass
+
+
 class ProcessGroup:
-    def __init__(self, command, root, log_path, environment, stop_through_stdin=False):
+    def __init__(self, command, root, log_path, environment, stop_through_stdin=False, nice=None):
         self.log = log_path.open('w')
         try:
-            self.process = subprocess.Popen(command, cwd=root, env=environment,
+            self.process = subprocess.Popen(
+                command, cwd=root, env=environment,
                 stdin=subprocess.PIPE if stop_through_stdin else None,
-                stdout=self.log, stderr=subprocess.STDOUT, start_new_session=True)
+                stdout=self.log, stderr=subprocess.STDOUT, start_new_session=True,
+                preexec_fn=(lambda: _apply_nice(nice)) if nice is not None else None)
         except Exception:
             self.log.close()
             raise
