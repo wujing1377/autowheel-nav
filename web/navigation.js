@@ -254,11 +254,11 @@ function update(next) {
   byId('keyframes').textContent = state.keyframes ?? '—';
   const rowKf = byId('row-keyframes');
   if (rowKf) rowKf.hidden = !mapping;
-  const legendN10 = byId('legend-n10');
-  if (legendN10) {
-    const active = state.active_sensors || [];
-    legendN10.style.display = (active.includes('n10') || active.includes('n10_right')) ? 'contents' : 'none';
-  }
+  const active = state.active_sensors || [];
+  const chipLeft = byId('chip-scan-left');
+  if (chipLeft) chipLeft.hidden = !active.includes('n10');
+  const chipRight = byId('chip-scan-right');
+  if (chipRight) chipRight.hidden = !active.includes('n10_right');
 
   const trackEl = byId('tracking');
   trackEl.textContent = healthLabels[state.ndt_health] || state.ndt_health || '—';
@@ -390,7 +390,7 @@ function drawWheelchair(x, y, px, py, yaw) {
   ctx.translate(x(px), y(py));
   ctx.rotate(-yaw);
 
-  if (byId('show-safety')?.checked !== false) {
+  if (byId('show-inflation-zone')?.checked !== false) {
     // 1. Euclidean costmap inflation envelope around physical footprint [-0.28..0.78, -0.30..0.30]
     const infR = Math.max(0.05, inflationRadius) * ppm;
     ctx.save();
@@ -409,7 +409,9 @@ function drawWheelchair(x, y, px, py, yaw) {
     ctx.setLineDash([5, 4]);
     ctx.stroke();
     ctx.restore();
+  }
 
+  if (byId('show-stop-zone')?.checked !== false) {
     // 2. CollisionMonitor PolygonStop hard-stop envelope [-0.33..stopFrontM, -0.35..0.35]
     ctx.save();
     ctx.fillStyle = collisionStop ? 'rgba(239, 68, 68, 0.24)' : 'rgba(239, 68, 68, 0.07)';
@@ -481,18 +483,14 @@ function draw(now) {
       for (let i = 0; i < pts.length; i += 2) ctx.fillRect(x(pts[i]) - size / 2, y(pts[i + 1]) - size / 2, size, size);
     }
     if (byId('show-ndt-map')?.checked) points('ndt_map', 'rgba(148, 163, 184, 0.36)', 1.5, true);
-    if (byId('show-costmap').checked) drawCostmapLayer(costmapLayer, x, y, 0.88);
-    if (byId('show-scans').checked) {
-      points('obstacle3d', 'rgba(34, 211, 238, 0.62)', 2.0);
-      points('scan_left', '#FB923C', 2.2);
-      points('scan_right', '#A78BFA', 2.2);
-      points('scan_nav', 'rgba(103, 232, 249, 0.78)', 2.3);
-    }
-    if (byId('show-path').checked) drawPolyline(trajectory, x, y, 'rgba(16, 185, 129, 0.72)', 1.8);
-    if (byId('show-plan').checked) {
-      drawPolyline(globalPlan, x, y, '#38BDF8', 2.8, [7, 5]);
-      drawPolyline(localPlan, x, y, '#FACC15', 2.4);
-    }
+    if (byId('show-costmap')?.checked) drawCostmapLayer(costmapLayer, x, y, 0.88);
+    if (byId('show-obs3d')?.checked) points('obstacle3d', 'rgba(34, 211, 238, 0.62)', 2.0);
+    if (byId('show-scan-left')?.checked) points('scan_left', '#FB923C', 2.2);
+    if (byId('show-scan-right')?.checked) points('scan_right', '#A78BFA', 2.2);
+    if (byId('show-scan-nav')?.checked) points('scan_nav', 'rgba(103, 232, 249, 0.78)', 2.3);
+    if (byId('show-path')?.checked) drawPolyline(trajectory, x, y, 'rgba(16, 185, 129, 0.72)', 1.8);
+    if (byId('show-global-plan')?.checked) drawPolyline(globalPlan, x, y, '#38BDF8', 2.8, [7, 5]);
+    if (byId('show-local-plan')?.checked) drawPolyline(localPlan, x, y, '#FACC15', 2.4);
     for (let i = 0; i < waypoints.length; i++) {
       const [wx, wy, wyaw] = waypoints[i];
       drawArrowPose(x, y, wx, wy, wyaw, '#EC4899', `#${i + 1}`);

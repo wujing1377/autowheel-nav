@@ -81,9 +81,14 @@
         <label class="layer-chip"><input type="checkbox" id="show-ndt-map" checked><span class="sw" style="background:#94A3B8;opacity:0.75"></span>3D 点云地图</label>
         <label class="layer-chip"><input type="checkbox" id="show-costmap" checked><span class="sw" style="background:linear-gradient(135deg,#F59E0B,#EF4444);border-radius:99px"></span>局部代价</label>
         <label class="layer-chip"><input type="checkbox" id="show-path" checked><span class="sw" style="background:#10B981"></span>行驶轨迹</label>
-        <label class="layer-chip"><input type="checkbox" id="show-plan" checked><span class="sw" style="background:#38BDF8"></span>全局/<span class="sw" style="background:#FACC15"></span>局部路径</label>
-        <label class="layer-chip"><input type="checkbox" id="show-scans" checked><span class="sw" style="background:#22D3EE"></span>3D<span id="legend-n10" style="display:contents">/<span class="sw" style="background:#FB923C"></span><span class="sw" style="background:#A78BFA"></span>2D</span> 扫描</label>
-        <label class="layer-chip"><input type="checkbox" id="show-safety" checked><span class="sw" style="background:rgba(239,68,68,0.20);border:1.5px dashed #EF4444"></span>停障/<span class="sw" style="background:transparent;border:1.5px dashed #F59E0B"></span>膨胀区</label>
+        <label class="layer-chip"><input type="checkbox" id="show-global-plan" checked><span class="sw" style="background:#38BDF8"></span>全局路径</label>
+        <label class="layer-chip"><input type="checkbox" id="show-local-plan" checked><span class="sw" style="background:#FACC15"></span>局部路径</label>
+        <label class="layer-chip"><input type="checkbox" id="show-obs3d" checked><span class="sw" style="background:#22D3EE"></span>3D 障碍</label>
+        <label id="chip-scan-left" class="layer-chip"><input type="checkbox" id="show-scan-left" checked><span class="sw" style="background:#FB923C"></span>左 N10</label>
+        <label id="chip-scan-right" class="layer-chip"><input type="checkbox" id="show-scan-right" checked><span class="sw" style="background:#A78BFA"></span>右 N10</label>
+        <label class="layer-chip"><input type="checkbox" id="show-scan-nav" checked><span class="sw" style="background:#67E8F9"></span>C16 切片</label>
+        <label class="layer-chip"><input type="checkbox" id="show-stop-zone" checked><span class="sw" style="background:rgba(239,68,68,0.20);border:1.5px dashed #EF4444"></span>停障区</label>
+        <label class="layer-chip"><input type="checkbox" id="show-inflation-zone" checked><span class="sw" style="background:transparent;border:1.5px dashed #F59E0B"></span>膨胀区</label>
         <span class="layer-chip" style="cursor:default;color:var(--text-secondary)"><span class="sw" style="background:#0F172A;border:1.5px solid #34D399;opacity:1"></span>车体</span>
         <span class="layer-chip" style="cursor:default;color:var(--text-secondary)"><span class="sw" style="background:#EC4899;border-radius:99px;opacity:1"></span>目标点</span>
       </div>

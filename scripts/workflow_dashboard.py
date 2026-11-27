@@ -3,9 +3,42 @@ from datetime import datetime
 import os
 from pathlib import Path
 import signal
+import socket
 import time
 
 from process_groups import ProcessGroup
+
+
+def _reclaim_stale_ports(ports):
+    """Terminate leftover rosbridge/web_server processes on our target ports if no live dashboard owns them."""
+    my_pid = os.getpid()
+    live_dashboards = set()
+    candidates = []
+    for proc in Path('/proc').glob('[0-9]*/cmdline'):
+        try:
+            pid = int(proc.parent.name)
+            if pid == my_pid:
+                continue
+            cmd = proc.read_bytes().replace(b'\x00', b' ').decode('utf-8', 'ignore')
+            if 'workflow_dashboard.py' in cmd:
+                live_dashboards.add(pid)
+            elif 'rosbridge_websocket' in cmd or 'web_server.py' in cmd:
+                ppid = int((proc.parent / 'stat').read_text().rsplit(')', 1)[1].split()[1])
+                candidates.append((pid, ppid, cmd))
+        except (OSError, ValueError, IndexError):
+            continue
+    for pid, ppid, cmd in candidates:
+        if any(f'--port {p}' in cmd or f'--port={p}' in cmd for p in ports) and ppid not in live_dashboards:
+            for sig in (signal.SIGTERM, signal.SIGKILL):
+                try:
+                    os.kill(pid, sig)
+                except ProcessLookupError:
+                    break
+                time.sleep(0.15)
+    for port in ports:
+        with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as sock:
+            if sock.connect_ex(('127.0.0.1', port)) == 0:
+                raise RuntimeError(f'port {port} is already in use by another active service')
 
 
 def main():
@@ -16,6 +49,7 @@ def main():
     args = parser.parse_args()
     if args.port == args.rosbridge_port:
         parser.error('dashboard and bridge ports must be distinct')
+    _reclaim_stale_ports((args.port, args.rosbridge_port))
     root = Path(__file__).resolve().parents[1]
     output = root / 'log/workflow_dashboard' / datetime.now().strftime('%Y%m%d-%H%M%S')
     output.mkdir(parents=True, exist_ok=False)
@@ -55,7 +89,7 @@ def main():
             time.sleep(.2)
     finally:
         for name, component in reversed(components):
-            print(name, component.stop(grace=180.0 if name.endswith('http') else 15.0), flush=True)
+            print(name, component.stop(grace=180.0 if name.endswith('http') else 3.0), flush=True)
 
 
 if __name__ == '__main__':
