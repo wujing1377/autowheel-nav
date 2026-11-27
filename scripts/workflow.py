@@ -895,15 +895,12 @@ class Workflow:
             return
         config = Path(get_package_share_directory('nav_car_gazebo')) / 'config/gui.config'
         env = role_env({**os.environ, 'ROS_LOG_DIR': str(self.world_dir / 'ros')}, 'background')
-        # Use WSLg D3D12 hardware rendering when /dev/dxg is available; fall back to llvmpipe otherwise.
+        # Use WSLg default rendering environment (do not force d3d12 or software fallback).
         if Path('/mnt/wslg').is_dir():
-            if Path('/dev/dxg').exists():
-                env.pop('LIBGL_ALWAYS_SOFTWARE', None)
-                env.setdefault('DISPLAY', ':0')
-                env['GALLIUM_DRIVER'] = 'd3d12'
-                env.setdefault('MESA_D3D12_DEFAULT_ADAPTER_NAME', 'NVIDIA')
-            else:
-                env.update(GALLIUM_DRIVER='llvmpipe', LIBGL_ALWAYS_SOFTWARE='1', LP_NUM_THREADS='2')
+            env.pop('LIBGL_ALWAYS_SOFTWARE', None)
+            env.pop('GALLIUM_DRIVER', None)
+            env.pop('MESA_D3D12_DEFAULT_ADAPTER_NAME', None)
+            env.setdefault('DISPLAY', ':0')
         elif os.environ.get('NAV_CAR_DESKTOP_SERVICE') == '1':
             desktop = subprocess.run(['systemctl', '--user', 'show-environment'],
                                      check=True, capture_output=True, text=True, timeout=3)
@@ -1136,16 +1133,15 @@ class Workflow:
             self.start_hardware(hardware, environment)
         else:
             is_wsl = Path('/mnt/wslg').is_dir() or Path('/dev/dxg').exists()
-            has_wsl_d3d12 = is_wsl and Path('/dev/dxg').exists() and bool(
+            has_wslg = Path('/mnt/wslg').is_dir() and bool(
                 environment.get('DISPLAY') or Path('/mnt/wslg/.X11-unix/X0').exists())
             has_native_dri = (not is_wsl) and os.access('/dev/dri/renderD128', os.R_OK | os.W_OK)
-            if has_wsl_d3d12:
-                # WSLg GLX over /dev/dxg + D3D12 runs Ogre2 hardware OpenGL 4.6 on the host GPU
-                # without /dev/dri/renderD128; omit --headless-rendering so Ogre2 selects GLX.
+            if has_wslg:
+                # Use WSLg default GLX rendering without forcing d3d12 or software overrides.
                 environment.pop('LIBGL_ALWAYS_SOFTWARE', None)
+                environment.pop('GALLIUM_DRIVER', None)
+                environment.pop('MESA_D3D12_DEFAULT_ADAPTER_NAME', None)
                 environment.setdefault('DISPLAY', ':0')
-                environment['GALLIUM_DRIVER'] = 'd3d12'
-                environment.setdefault('MESA_D3D12_DEFAULT_ADAPTER_NAME', 'NVIDIA')
                 gz_headless = False
             elif has_native_dri:
                 environment.pop('LIBGL_ALWAYS_SOFTWARE', None)
