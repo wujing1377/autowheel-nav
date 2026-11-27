@@ -41,7 +41,7 @@
     <div class="launcher-grid">
       <section class="l-card" id="real">
         <div class="l-head">
-          <span class="l-title">传感器</span>
+          <span id="env-card-title" class="l-title">传感器</span>
           <button id="refresh-ports" class="btn-ghost" type="button" style="height:26px;padding:0 9px">刷新</button>
         </div>
         <form id="real-form" class="port-list">
@@ -67,6 +67,18 @@
           </label>
           <button type="submit" id="connect" class="btn-primary btn-lg" style="margin-top:6px;width:100%">连接端口</button>
         </form>
+        <form id="sim-form" class="port-list" hidden>
+          <label class="port-item" for="scenario">
+            <span class="port-name">仿真场景</span>
+            <select id="scenario"></select>
+          </label>
+          <label class="port-item" for="sim-gui" style="cursor:pointer">
+            <span class="port-name">Gazebo 窗口</span>
+            <input id="sim-gui" type="checkbox">
+          </label>
+          <button type="submit" id="sim-toggle" class="btn-primary btn-lg" style="margin-top:6px;width:100%">启动仿真</button>
+          <button type="button" id="open-gz-gui" class="btn-secondary" style="width:100%" hidden>打开 Gazebo 窗口</button>
+        </form>
       </section>
 
       <div class="launcher-right">
@@ -87,7 +99,7 @@
           </div>
         </div>
 
-        <div class="mission-card">
+        <div class="mission-card" id="imu-mission-card">
           <div>
             <div class="mc-top">
               <div class="mc-icon" aria-hidden="true">
@@ -146,14 +158,14 @@
         </div>
         <div class="calib-overview-body">
           <div class="fw-list">
-            <div class="fw-item">
+            <div class="fw-item imu-fw-row">
               <div class="fw-head">
                 <span><span id="imu-gyro-dot" class="dot"></span> H30 陀螺零偏</span>
                 <span id="imu-gyro-state" class="mono">未读取</span>
               </div>
               <div id="imu-gyro-val" class="fw-sub mono">—</div>
             </div>
-            <div class="fw-item">
+            <div class="fw-item imu-fw-row">
               <div class="fw-head">
                 <span><span id="imu-mag-dot" class="dot"></span> H30 磁力校准</span>
                 <span id="imu-mag-state" class="mono">未读取</span>
@@ -162,7 +174,7 @@
             </div>
             <div class="fw-item">
               <div class="fw-head">
-                <span>ESP32 NVS 配平</span>
+                <span>ESP32 配平</span>
                 <span id="trim-preview" class="mono">—</span>
               </div>
               <div class="trim-meter">

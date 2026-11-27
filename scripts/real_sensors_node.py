@@ -1,4 +1,5 @@
 #!/usr/bin/env python3
+import argparse
 import json
 import math
 import time
@@ -13,29 +14,40 @@ from std_msgs.msg import String
 
 
 class RealSensorsNode(Node):
-    def __init__(self):
+    def __init__(self, simulation=False):
         super().__init__('real_sensors_node')
+        self.simulation = simulation
         self.counts = Counter()
         self.errors = Counter()
         self.last = {}
         self.previous_counts = Counter()
         self.previous_time = time.monotonic()
         self.scan_topics = {'n10': '/scan_left', 'n10_right': '/scan_right'}
-        self.scan_publishers = {'n10': self.create_publisher(LaserScan, '/scan_left', qos_profile_sensor_data)}
-        self.pub_imu = self.create_publisher(Imu, '/imu/data', qos_profile_sensor_data)
-        self.pub_gnss = self.create_publisher(NavSatFix, '/gnss/fix', qos_profile_sensor_data)
         self.pub_status = self.create_publisher(String, '/sensors/status', 10)
-        self.subscriptions_list = [
-            self.create_subscription(PointCloud2, '/lidar_16/points',
-                                     lambda msg: self.record('c16'), qos_profile_sensor_data),
-            *[self.create_subscription(LaserScan, topic + '/vendor',
-                                       lambda msg, key=key: self.forward_n10(key, msg), qos_profile_sensor_data)
-              for key, topic in self.scan_topics.items()],
-            self.create_subscription(Imu, '/imu/data/vendor', self.forward_imu, qos_profile_sensor_data),
-            self.create_subscription(NavSatFix, '/gnss/fix/vendor', self.forward_gnss, qos_profile_sensor_data),
-        ]
+        if simulation:
+            self.subscriptions_list = [
+                self.create_subscription(PointCloud2, '/lidar_16/points', lambda _msg: self.record('c16'), qos_profile_sensor_data),
+                self.create_subscription(LaserScan, '/scan_left', lambda _msg: self.record('n10'), qos_profile_sensor_data),
+                self.create_subscription(LaserScan, '/scan_right', lambda _msg: self.record('n10_right'), qos_profile_sensor_data),
+                self.create_subscription(Imu, '/imu/data', lambda _msg: self.record('imu'), qos_profile_sensor_data),
+                self.create_subscription(NavSatFix, '/gnss/fix', lambda _msg: self.record('gnss'), qos_profile_sensor_data),
+            ]
+        else:
+            self.scan_publishers = {'n10': self.create_publisher(LaserScan, '/scan_left', qos_profile_sensor_data)}
+            self.pub_imu = self.create_publisher(Imu, '/imu/data', qos_profile_sensor_data)
+            self.pub_gnss = self.create_publisher(NavSatFix, '/gnss/fix', qos_profile_sensor_data)
+            self.subscriptions_list = [
+                self.create_subscription(PointCloud2, '/lidar_16/points',
+                                         lambda msg: self.record('c16'), qos_profile_sensor_data),
+                *[self.create_subscription(LaserScan, topic + '/vendor',
+                                           lambda msg, key=key: self.forward_n10(key, msg), qos_profile_sensor_data)
+                  for key, topic in self.scan_topics.items()],
+                self.create_subscription(Imu, '/imu/data/vendor', self.forward_imu, qos_profile_sensor_data),
+                self.create_subscription(NavSatFix, '/gnss/fix/vendor', self.forward_gnss, qos_profile_sensor_data),
+            ]
         self.create_timer(1.0, self.publish_status)
-        self.get_logger().info('Official C16/N10/H30/G60; ROS message adaptation and sensor status only')
+        mode_name = 'Simulation sensor status monitor' if simulation else 'Official C16/N10/H30/G60; ROS message adaptation and sensor status only'
+        self.get_logger().info(mode_name)
 
     def forward_n10(self, key, msg):
         intervals = len(msg.ranges) - 1
@@ -106,8 +118,11 @@ class RealSensorsNode(Node):
 
 
 def main():
-    rclpy.init()
-    node = RealSensorsNode()
+    parser = argparse.ArgumentParser()
+    parser.add_argument('--sim', action='store_true')
+    args, remaining = parser.parse_known_args()
+    rclpy.init(args=remaining)
+    node = RealSensorsNode(simulation=args.sim)
     try:
         rclpy.spin(node)
     except (KeyboardInterrupt, ExternalShutdownException):

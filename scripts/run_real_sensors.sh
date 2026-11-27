@@ -11,5 +11,4 @@ source /opt/ros/jazzy/setup.bash
 source "$ROOT/install/setup.bash"
 set -u
 source "$ROOT/scripts/real_sensors_env.sh"
-printf 'Read-only sensor view: http://127.0.0.1:8080/sensors.html\n'
 exec ros2 launch "$ROOT/scripts/real_sensors.launch.py" "$@"

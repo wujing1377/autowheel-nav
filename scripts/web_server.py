@@ -421,7 +421,7 @@ def main():
         parser.add_argument('--' + name, type=int)
     args = parser.parse_args()
     rclpy.init(signal_handler_options=SignalHandlerOptions.NO)
-    cache = MapCache(simulation=args.workflow and not args.hardware, self_filtered=args.workflow and args.hardware)
+    cache = MapCache(simulation=args.workflow and not args.hardware, self_filtered=args.workflow)
     DashboardHandler.map_cache = cache
     executor = MultiThreadedExecutor(num_threads=4)
     executor.add_node(cache.node)

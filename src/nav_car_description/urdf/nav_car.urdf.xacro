@@ -15,14 +15,14 @@
   <joint name="imu_joint" type="fixed">
     <parent link="base_link"/>
     <child link="imu_link"/>
-    <origin xyz="0.15 0 0.04" rpy="0 0 0"/>
+    <origin xyz="-0.16 0.16 1.23" rpy="0 0 0"/>
   </joint>
 
   <link name="gnss_link"/>
   <joint name="gnss_joint" type="fixed">
     <parent link="base_link"/>
     <child link="gnss_link"/>
-    <origin xyz="0.15 0 0" rpy="0 0 0"/>
+    <origin xyz="-0.16 -0.17 1.24" rpy="0 0 0"/>
   </joint>
 
   <!-- Open-loop torque on the rear axle. One plugin instance per joint.
@@ -53,7 +53,7 @@
   <gazebo reference="gnss_link">
     <sensor name="gnss" type="navsat">
       <always_on>1</always_on>
-      <update_rate>1</update_rate>
+      <update_rate>5</update_rate>
       <topic>/gnss/fix</topic>
       <navsat>
         <position_sensing>
@@ -67,25 +67,25 @@
   <gazebo reference="imu_link">
     <sensor name="imu" type="imu">
       <always_on>1</always_on>
-      <update_rate>200</update_rate>
+      <update_rate>100</update_rate>
       <visualize>false</visualize>
       <topic>/imu/data</topic>
       <imu>
         <angular_velocity>
-          <x><noise type="gaussian"><mean>0</mean><stddev>0.0002</stddev></noise></x>
-          <y><noise type="gaussian"><mean>0</mean><stddev>0.0002</stddev></noise></y>
-          <z><noise type="gaussian"><mean>0</mean><stddev>0.0002</stddev></noise></z>
+          <x><noise type="gaussian"><mean>0</mean><stddev>0.0015</stddev></noise></x>
+          <y><noise type="gaussian"><mean>0</mean><stddev>0.0015</stddev></noise></y>
+          <z><noise type="gaussian"><mean>0.001</mean><stddev>0.0015</stddev></noise></z>
         </angular_velocity>
         <linear_acceleration>
-          <x><noise type="gaussian"><mean>0</mean><stddev>0.01</stddev></noise></x>
-          <y><noise type="gaussian"><mean>0</mean><stddev>0.01</stddev></noise></y>
-          <z><noise type="gaussian"><mean>0</mean><stddev>0.01</stddev></noise></z>
+          <x><noise type="gaussian"><mean>0</mean><stddev>0.025</stddev></noise></x>
+          <y><noise type="gaussian"><mean>0</mean><stddev>0.025</stddev></noise></y>
+          <z><noise type="gaussian"><mean>0</mean><stddev>0.025</stddev></noise></z>
         </linear_acceleration>
       </imu>
     </sensor>
   </gazebo>
 
-  <!-- VLP-16-like: 360 deg, 16 beams, +/-15 deg, 10 Hz. Mapping lidar. -->
+  <!-- C16 3D lidar: 360 deg, 16 beams, +/-15 deg, 10 Hz, ~0.2 deg H-res, realistic 1.8cm noise. -->
   <gazebo reference="lidar_16_link">
     <sensor name="lidar_16" type="gpu_lidar">
       <always_on>1</always_on>
@@ -96,7 +96,7 @@
         <visibility_mask>1</visibility_mask>
         <scan>
           <horizontal>
-            <samples>1200</samples>
+            <samples>1800</samples>
             <resolution>1</resolution>
             <min_angle>-3.14159265</min_angle>
             <max_angle>3.14159265</max_angle>
@@ -109,20 +109,20 @@
           </vertical>
         </scan>
         <range>
-          <min>0.20</min>
+          <min>0.25</min>
           <max>30.0</max>
           <resolution>0.01</resolution>
         </range>
         <noise>
           <type>gaussian</type>
           <mean>0.0</mean>
-          <stddev>0.008</stddev>
+          <stddev>0.018</stddev>
         </noise>
       </lidar>
     </sensor>
   </gazebo>
 
-  <!-- Single-beam lidars. Harmonic has no CPU lidar; one vertical sample makes a 2D gpu_lidar. -->
+  <!-- N10 360-deg 2D obstacle lidars (self-cropped identically to hardware via lidar_self_filter). -->
   <xacro:macro name="scan_sensor" params="link_name sensor_name topic">
     <gazebo reference="${link_name}">
       <sensor name="${sensor_name}" type="gpu_lidar">
@@ -134,10 +134,10 @@
           <visibility_mask>1</visibility_mask>
           <scan>
             <horizontal>
-              <samples>540</samples>
+              <samples>450</samples>
               <resolution>1</resolution>
-              <min_angle>-1.74533</min_angle>
-              <max_angle>1.74533</max_angle>
+              <min_angle>-3.14159265</min_angle>
+              <max_angle>3.14159265</max_angle>
             </horizontal>
             <vertical>
               <samples>1</samples>
@@ -148,13 +148,13 @@
           </scan>
           <range>
             <min>0.08</min>
-            <max>10.0</max>
+            <max>12.0</max>
             <resolution>0.01</resolution>
           </range>
           <noise>
             <type>gaussian</type>
             <mean>0.0</mean>
-            <stddev>0.005</stddev>
+            <stddev>0.015</stddev>
           </noise>
         </lidar>
       </sensor>

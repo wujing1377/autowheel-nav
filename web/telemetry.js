@@ -3,6 +3,10 @@ import { byId } from './workbench.js';
 const baseStateMap = {
   READY: { text: 'ESP32', level: 'ok', detail: '就绪' },
   RUNNING: { text: 'ESP32', level: 'ok', detail: '运行中' },
+  BRAKE: { text: 'ESP32', level: 'ok', detail: '驻车' },
+  DRIVE: { text: 'ESP32', level: 'ok', detail: '驾驶' },
+  COAST: { text: 'ESP32', level: 'cyan', detail: '滑行' },
+  MIXED: { text: 'ESP32', level: 'ok', detail: '混合' },
   ESTOP_OPEN: { text: '急停断开', level: 'error', detail: '急停断开' },
   ESTOP_LATCHED: { text: '急停锁存', level: 'error', detail: '急停锁存' },
   DISCONNECTED: { text: 'ESP32 离线', level: 'error', detail: '离线' },

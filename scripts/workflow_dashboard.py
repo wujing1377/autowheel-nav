@@ -12,6 +12,7 @@ def main():
     parser = argparse.ArgumentParser()
     parser.add_argument('--port', type=int, default=8080)
     parser.add_argument('--rosbridge-port', type=int, default=9090)
+    parser.add_argument('--hardware', action='store_true')
     args = parser.parse_args()
     if args.port == args.rosbridge_port:
         parser.error('dashboard and bridge ports must be distinct')
@@ -22,21 +23,30 @@ def main():
     environment['ROS_LOG_DIR'] = str(output / 'ros')
     components = []
     stopping = False
+
     def stop(signum, frame):
         nonlocal stopping
         stopping = True
+
     signal.signal(signal.SIGINT, stop)
     signal.signal(signal.SIGTERM, stop)
     try:
+        web_cmd = ['python3', str(root / 'scripts/web_server.py'), '--workflow',
+                   '--bind', '0.0.0.0', '--port', str(args.port)]
+        if args.hardware:
+            web_cmd.extend(['--hardware', '--hardware-port', str(args.port), '--hardware-bridge', str(args.rosbridge_port)])
+        else:
+            web_cmd.extend(['--simulation-port', str(args.port), '--simulation-bridge', str(args.rosbridge_port)])
         commands = [
-            ('rosbridge', ['ros2', 'run', 'rosbridge_server', 'rosbridge_websocket', '--port', str(args.rosbridge_port), '--address', '0.0.0.0']),
-            ('http', ['python3', str(root / 'scripts/web_server.py'), '--workflow', '--hardware',
-                      '--bind', '0.0.0.0', '--port', str(args.port),
-                      '--hardware-port', str(args.port), '--hardware-bridge', str(args.rosbridge_port)]),
+            ('rosbridge', ['ros2', 'run', 'rosbridge_server', 'rosbridge_websocket',
+                           '--port', str(args.rosbridge_port), '--address', '0.0.0.0',
+                           *(['--ros-args', '-p', 'use_sim_time:=true'] if not args.hardware else [])]),
+            ('http', web_cmd),
         ]
         for name, command in commands:
             components.append((name, ProcessGroup(command, root, output / (name + '.log'), environment)))
-        print(f'Wheelchair workbench: http://localhost:{args.port}/', flush=True)
+        mode_label = 'hardware' if args.hardware else 'simulation'
+        print(f'Wheelchair workbench ({mode_label}): http://localhost:{args.port}/', flush=True)
         print('Logs: ' + str(output), flush=True)
         while not stopping:
             for name, component in components:

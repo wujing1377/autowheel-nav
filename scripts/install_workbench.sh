@@ -21,6 +21,7 @@ User=$account
 SupplementaryGroups=render video
 WorkingDirectory=$ROOT
 Environment="NAV_CAR_HARDWARE_PROFILE=$profile"
+Environment=NAV_CAR_WORKBENCH_MODE=hardware
 Environment=NAV_CAR_DESKTOP_SERVICE=1
 Environment=XDG_RUNTIME_DIR=/run/user/$(id -u)
 Environment=DBUS_SESSION_BUS_ADDRESS=unix:path=/run/user/$(id -u)/bus

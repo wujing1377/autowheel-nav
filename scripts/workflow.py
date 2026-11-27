@@ -32,9 +32,7 @@ import yaml
 from nav_car_control.drive_feedforward import DriveFeedforward
 from geo_reference import GeoReference
 from h30_calibration import Calibration, H30Serial, planar_fit, stationary_stats, write_json
-from hardware_transport import (SENSOR_PORTS, bridge_command, hardware_settings,
-                                native_serial, require_native_ports, serial_defaults, serial_inventory,
-                                windows_inventory)
+from hardware_transport import hardware_settings, require_native_ports, serial_defaults, serial_inventory
 from process_groups import ProcessGroup
 from sensor_probe import BASE_TOPICS, LOCALIZATION_TOPICS, SENSOR_TOPICS, record_command
 from throttle_calibration import angular_complete, combine, completed, linear_complete
@@ -95,6 +93,7 @@ class Workflow:
         self.hardware_link = None
         self.active_session_ports = None
         self.active_c16 = False
+        self.sim_sensors = {'n10': True, 'gnss': True}
         self.sensor_ages = {}
         self.sensor_rates = {}
         self.sensor_status_received = 0.0
@@ -180,6 +179,11 @@ class Workflow:
             self.node.create_subscription(Int32, '/ndt/keyframes', self.on_keyframes, 10),
             self.node.create_subscription(String, '/vehicle/calibration_state', self.on_calibration, 10),
             self.node.create_subscription(DiagnosticArray, '/diagnostics', self.on_diagnostics, 20),
+            self.node.create_subscription(String, '/vehicle/motor_state', self.on_base_state, 10),
+            self.node.create_subscription(String, '/vehicle/trim', self.on_trim, 10),
+            self.node.create_subscription(String, '/joy/control_state', self.on_joy_state, 10),
+            self.node.create_subscription(String, '/joy/calibration_state', self.on_joy_cal_state, 10),
+            self.node.create_subscription(String, '/sensors/status', self.on_sensors, 10),
         ]
         if hardware:
             from lslidar_msgs.srv import LslidarControl, MotorControl
@@ -191,15 +195,10 @@ class Workflow:
                 '/lslidar_order': self.node.create_publisher(Int8, '/lslidar_order', 10),
                 '/n10_right/lslidar_order': self.node.create_publisher(Int8, '/n10_right/lslidar_order', 10),
             }
-            self.subscriptions.extend([
-                self.node.create_subscription(String, '/vehicle/motor_state', self.on_base_state, 10),
-                self.node.create_subscription(String, '/vehicle/trim', self.on_trim, 10),
-                self.node.create_subscription(String, '/joy/control_state', self.on_joy_state, 10),
-                self.node.create_subscription(String, '/joy/calibration_state', self.on_joy_cal_state, 10),
-                self.node.create_subscription(String, '/sensors/status', self.on_sensors, 10),
+            self.subscriptions.append(
                 self.node.create_subscription(ImuDataTenAxis, '/h30/sensor_10axis',
                                               self.on_h30, qos_profile_sensor_data),
-            ])
+            )
         self.worker = None
         self.watchdog = threading.Thread(target=self.monitor, daemon=True)
         self.watchdog.start()
@@ -466,7 +465,7 @@ class Workflow:
 
     def hardware_inventory(self):
         try:
-            return {'ports': serial_inventory(), 'native': native_serial(),
+            return {'ports': serial_inventory(), 'native': True,
                     'defaults': serial_defaults(), 'error': ''}
         except (RuntimeError, OSError, ValueError) as error:
             return {'ports': [], 'error': str(error)}
@@ -540,11 +539,11 @@ class Workflow:
                 calibrations.append(self.calibration_summary(path))
             except (OSError, ValueError, KeyError, TypeError):
                 continue
-        active_cal = self.root / 'calibration/real_drive.json'
-        if self.hardware and active_cal.is_file():
+        default_cal = self.root / ('calibration/real_drive.json' if self.hardware else 'calibration/drive.json')
+        if default_cal.is_file():
             try:
-                summary = self.calibration_summary(active_cal)
-                summary['environment'] = 'hardware'
+                summary = self.calibration_summary(default_cal)
+                summary['environment'] = 'hardware' if self.hardware else 'simulation'
                 calibrations.append(summary)
             except (OSError, ValueError, KeyError, TypeError):
                 pass
@@ -610,11 +609,15 @@ class Workflow:
                      'sensors_fresh': now - self.imu_received < 3.0}
             blocker = self.hardware_blocker() if self.hardware else ''
             world['ready'] = self.world_status == 'running' and not blocker
+            joy_state = self.joy_state if now - self.joy_received < 2.0 else None
+            sensor_links = {key: self.sensor_online(key) for key in ('c16', 'n10', 'n10_right', 'imu', 'gnss')}
             if self.hardware:
                 world.update(hardware=self.hardware_link, task_blocker=blocker, base_state=self.base_state,
-                             joy_state=self.joy_state if now - self.joy_received < 2.0 else None,
-                             sensor_links={key: self.sensor_online(key) for key in ('c16', 'n10', 'n10_right', 'imu', 'gnss')},
+                             joy_state=joy_state, sensor_links=sensor_links,
                              imu_calibration_ready=self.imu_calibration_ready())
+            else:
+                world.update(base_state=self.base_state, joy_state=joy_state,
+                             sensor_links=sensor_links, imu_calibration_ready=False)
             if not self.session_open:
                 active_sensors = []
             elif self.hardware and self.active_session_ports:
@@ -623,10 +626,14 @@ class Workflow:
                 ]
             elif self.module == 'imu_calibration':
                 active_sensors = ['imu']
-            elif self.module == 'calibration':
+            elif self.module in ('calibration', 'drive_calibration'):
                 active_sensors = ['c16', 'imu']
             else:
-                active_sensors = ['c16', 'imu', 'n10', 'gnss']
+                active_sensors = [
+                    'c16', 'imu',
+                    *(('n10', 'n10_right') if self.sim_sensors.get('n10', True) else ()),
+                    *(('gnss',) if self.sim_sensors.get('gnss', True) else ()),
+                ]
             payload = {'enabled': True, 'environment': world, 'gnss_seed': self.gnss_seed(),
                        'active_sensors': active_sensors,
                        'saved_map': self.session + '/map' if self.saved and self.module == 'mapping' else None, 'module': self.module, 'status': self.status, 'busy': self.busy,
@@ -903,9 +910,8 @@ class Workflow:
 
     def start_hardware(self, config, environment):
         if config and config['source'] == 'sensors':
-            if native_serial():
-                require_native_ports(config['sensor_ports'].values())
-                self.read_imu_firmware(config['sensor_ports']['imu'])
+            require_native_ports(config['sensor_ports'].values())
+            self.read_imu_firmware(config['sensor_ports']['imu'])
             return
         base_exists = bool(self.node.get_publishers_info_by_topic('/vehicle/base_connected'))
         args = ['ros2', 'run', 'nav_car_control', 'real_base', '--ros-args']
@@ -921,46 +927,7 @@ class Workflow:
                 self.start_world_process(args, 'base', environment)
             return
 
-        source, host, port = (config[key] for key in ('source', 'host', 'port'))
-        if base_exists:
-            if source != 'tcp':
-                raise RuntimeError('已有 ROS 底盘节点在运行，请使用已有 TCP 桥或先停止该节点')
-            actual = self.hardware_parameters('host', 'port', 'track_m')
-            if (actual[0].string_value, actual[1].integer_value) != (host, port):
-                raise RuntimeError('已有 ROS 底盘节点使用其他 TCP 地址')
-            if 'track_m' in config and actual[2].double_value != config['track_m']:
-                raise RuntimeError('已有 ROS 底盘节点使用其他轮距')
-        else:
-            if source == 'usb':
-                serial = config['serial_port']
-                if native_serial():
-                    require_native_ports([serial])
-                    args.extend(['-p', f'serial_port:={serial}', '-p', 'serial_startup_delay:=2.0'])
-                else:
-                    if serial not in windows_inventory():
-                        raise RuntimeError('所选 ESP32 COM 口已断开，请刷新端口列表')
-                    command = bridge_command(self.root, 'win_base_bridge.ps1',
-                                             '-Port', serial, '-TcpPort', str(port))
-                    self.start_world_process(command, 'base-bridge', environment, stop_through_stdin=True)
-            elif source == 'qemu':
-                command = ['bash', str(self.root / 'scripts/run_base_qemu.sh'), str(self.world_dir), str(port)]
-                self.start_world_process(command, 'qemu', environment)
-                args.extend(['-p', 'serial_startup_delay:=2.0'])
-            args.extend(['-p', f'host:={host}', '-p', f'port:={port}'])
-            if 'track_m' in config:
-                args.extend(['-p', f"track_m:={config['track_m']}"])
-            self.start_world_process(args, 'base', environment)
-
-        try:
-            self.wait(self.base_link_ready, 100.0 if source == 'qemu' else 12.0, 'ESP32 握手')
-        except RuntimeError as error:
-            raise RuntimeError(f'{error}。联调日志在 {self.world_dir.relative_to(self.root)}') from error
-        if source != 'qemu':
-            track = self.hardware_parameters('track_m')[0].double_value
-            with self.lock:
-                self.hardware_link = {**config, 'track_m': track if math.isfinite(track) and track > 0 else None}
-        if config['sensors']:
-            self.start_hardware_sensors(config['sensor_ports'], environment)
+        raise RuntimeError('无效的硬件连接模式')
 
     def hardware_parameters(self, *names):
         response = self.request_service('motor_get', GetParameters.Request(names=list(names)), 6.0)
@@ -1056,11 +1023,10 @@ class Workflow:
     def start_sensor_nodes(self, environment, ports=None, c16_enabled=True):
         command = ['bash', str(self.root / 'scripts/run_real_sensors.sh'), 'rviz:=false', 'web:=false',
                    f'c16_enabled:={str(c16_enabled).lower()}']
-        separate_h30 = native_serial() and (self.hardware_link or {}).get('source') == 'sensors'
+        separate_h30 = (self.hardware_link or {}).get('source') == 'sensors'
         if ports is not None:
             command.extend(f'{key}_enabled:={str(key in ports).lower()}' for key in ('n10', 'gnss'))
-            if native_serial():
-                command.extend(f'{key}_device:={port}' for key, port in ports.items())
+            command.extend(f'{key}_device:={port}' for key, port in ports.items())
         if separate_h30:
             command.append('h30_enabled:=false')
             self.start_h30(ports['imu'], environment)
@@ -1072,10 +1038,14 @@ class Workflow:
         self.enable_n10(ports)
 
     def start_session_sensors(self, module, sensor_opts=None):
-        if not self.hardware or (self.hardware_link or {}).get('source') != 'sensors':
+        opts = sensor_opts or {}
+        if not self.hardware:
+            with self.lock:
+                self.sim_sensors = {'n10': bool(opts.get('n10', True)), 'gnss': bool(opts.get('gnss', True))}
+            return
+        if (self.hardware_link or {}).get('source') != 'sensors':
             return
         configured = dict(self.hardware_link.get('sensor_ports') or {})
-        opts = sensor_opts or {}
         ports = {'imu': configured['imu']}
         c16_enabled = module != 'imu_calibration'
         if module in ('mapping', 'navigation'):
@@ -1112,34 +1082,10 @@ class Workflow:
                                  'h30', environment)
 
     def start_hardware_sensors(self, ports, environment, c16_enabled=True):
-        if native_serial():
-            require_native_ports(ports.values())
-            if self.node.get_publishers_info_by_topic('/sensors/status'):
-                raise RuntimeError('实物传感器已运行，请先关闭已有进程')
-            self.start_sensor_nodes(environment, ports, c16_enabled=c16_enabled)
-            return
-        defaults = {key: SENSOR_PORTS[key] for key in ports}
+        require_native_ports(ports.values())
         if self.node.get_publishers_info_by_topic('/sensors/status'):
-            if ports != defaults or ports.keys() != SENSOR_PORTS.keys():
-                raise RuntimeError('实物传感器已运行，请在已有传感器进程中修改串口')
-            return
-        bridge_ports = {'n10': 17003, 'imu': 17004, 'gnss': 17005}
-        listeners = windows_inventory(listeners=True)
-        if listeners:
-            if listeners != {bridge_ports[key] for key in ports}:
-                raise RuntimeError('部分实物传感器 TCP 端口 17003–17005 已被占用')
-            if ports != defaults:
-                raise RuntimeError('传感器 TCP 桥已运行，请先关闭它再修改串口')
-        else:
-            present = set(windows_inventory())
-            missing = set(ports.values()) - present
-            if missing:
-                raise RuntimeError('以下传感器 COM 口不可用：' + '、'.join(sorted(missing)))
-            command = bridge_command(self.root, 'win_sensor_bridge.ps1',
-                                     '-N10Port', ports.get('n10', '-'), '-ImuPort', ports['imu'],
-                                     '-GnssPort', ports.get('gnss', '-'))
-            self.start_world_process(command, 'sensor-bridge', environment, stop_through_stdin=True)
-        self.start_sensor_nodes(environment, ports)
+            raise RuntimeError('实物传感器已运行，请先关闭已有进程')
+        self.start_sensor_nodes(environment, ports, c16_enabled=c16_enabled)
 
     def claim_environment(self):
         if os.environ.get('NAV_CAR_DESKTOP_SERVICE') != '1':
@@ -1170,15 +1116,25 @@ class Workflow:
             self.start_hardware(hardware, environment)
         else:
             environment.update(NAV_CAR_KINEMATIC='0', NAV_CAR_URDF_OUTPUT=str(self.world_dir / 'robot.urdf'),
-                NAV_CAR_GZ_HEADLESS='1' if os.environ.get('NAV_CAR_DESKTOP_SERVICE') == '1' else '0',
+                NAV_CAR_GZ_HEADLESS='1' if os.environ.get('NAV_CAR_DESKTOP_SERVICE') == '1' or not gui else '0',
                 GZ_SIM_SYSTEM_PLUGIN_PATH=str(self.root / 'install/nav_car_gazebo/lib') + ':' +
                                         environment.get('GZ_SIM_SYSTEM_PLUGIN_PATH', ''))
             origin = self.SCENARIOS[scenario]['spawn']
+            sim_cal = next((p for p in (self.root / 'calibration/active_sim_drive.json', self.root / 'calibration/drive.json') if p.is_file()), None)
             self.start_world_process(['ros2', 'launch', 'nav_car_gazebo', 'sim.launch.py',
-                                      'gazebo_gui:=false', *[f'spawn_{k}:={v}' for k, v in origin.items()]],
+                                      'gazebo_gui:=false',
+                                      *(['calibration:=' + str(sim_cal)] if sim_cal else []),
+                                      *[f'spawn_{k}:={v}' for k, v in origin.items()]],
                                      'gazebo', environment)
             self.wait(lambda: time.monotonic() - self.clock_received < 3.0 and
                               time.monotonic() - self.imu_received < 3.0, 100.0, 'Gazebo sensors')
+            self.start_world_process(['python3', str(self.root / 'scripts/lidar_self_filter.py'),
+                                      '--ros-args', '-p', 'use_sim_time:=true'],
+                                     'self-filter', environment)
+            self.start_world_process(['python3', str(self.root / 'scripts/real_sensors_node.py'),
+                                      '--sim', '--ros-args', '-p', 'use_sim_time:=true'],
+                                     'sim-sensors', environment)
+            self.wait(lambda: time.monotonic() - self.sensor_status_received < 3.0, 15.0, '仿真传感器自滤波与状态')
             self.imu_heading_origin = self.yaw(self.imu.orientation)
             if gui:
                 self.open_gazebo()
@@ -1387,34 +1343,38 @@ class Workflow:
             glob['inflation_layer']['inflation_radius'] = settings['inflation_radius']
             local['voxel_layer']['lidar_3d']['min_obstacle_height'] = settings['min_obstacle_height']
             collision['PolygonStop']['points'] = self.polygon_stop_points(settings['stop_front_m'])
+            for layer in (local['obstacle_layer'], glob['obstacle_layer']):
+                if 'scan_left' in layer:
+                    layer['scan_left']['topic'] = '/scan_left/self_filtered'
+                if 'scan_right' in layer:
+                    layer['scan_right']['topic'] = '/scan_right/self_filtered'
+            collision['scan_left']['topic'] = '/scan_left/self_filtered'
+            collision['scan_right']['topic'] = '/scan_right/self_filtered'
+            disabled = []
             if self.hardware:
                 ports = self.active_session_ports or (self.hardware_link or {}).get('sensor_ports', {})
-                for layer in (local['obstacle_layer'], glob['obstacle_layer']):
-                    if 'scan_left' in layer:
-                        layer['scan_left']['topic'] = '/scan_left/self_filtered'
-                    if 'scan_right' in layer:
-                        layer['scan_right']['topic'] = '/scan_right/self_filtered'
-                collision['scan_left']['topic'] = '/scan_left/self_filtered'
-                collision['scan_right']['topic'] = '/scan_right/self_filtered'
-                disabled = []
                 if 'n10' not in ports:
                     disabled.append('scan_left')
                 if 'n10_right' not in ports:
                     disabled.append('scan_right')
-                if disabled:
-                    for layer in (local['obstacle_layer'], glob['obstacle_layer']):
-                        sources = [s for s in layer['observation_sources'].split() if s not in disabled]
-                        layer['observation_sources'] = ' '.join(sources)
-                    collision['observation_sources'] = [s for s in collision['observation_sources'] if s not in disabled]
+            elif not self.sim_sensors.get('n10', True):
+                disabled.extend(['scan_left', 'scan_right'])
+            if disabled:
+                for layer in (local['obstacle_layer'], glob['obstacle_layer']):
+                    sources = [s for s in layer['observation_sources'].split() if s not in disabled]
+                    layer['observation_sources'] = ' '.join(sources)
+                collision['observation_sources'] = [s for s in collision['observation_sources'] if s not in disabled]
             config_file = run / 'nav2_params.yaml'
             config_file.write_text(yaml.safe_dump(nav_params, sort_keys=False))
             launch_settings.append(f'nav_params_file:={config_file}')
         if module == 'mapping':
             launch_settings.extend(f'{key}:={settings[key]}' for key in ('grid_min_obstacle_height', 'grid_max_obstacle_height'))
+        launch_settings.append('pointcloud_input:=/lidar_16/points/self_filtered')
         if self.hardware:
             ports = self.active_session_ports or (self.hardware_link or {}).get('sensor_ports', {})
-            launch_settings.append('pointcloud_input:=/lidar_16/points/self_filtered')
             launch_settings.append(f"ekf_gnss:={str('gnss' in ports).lower()}")
+        else:
+            launch_settings.append(f"ekf_gnss:={str(self.sim_sensors.get('gnss', True)).lower()}")
         if hand_push:
             launch_settings.extend([f'ekf_gnss:={str(geo_alignment is not None).lower()}', 'ekf_open_loop:=false'])
         self.start_process(['ros2', 'launch', 'nav_car_bringup', 'bringup.launch.py',
@@ -1455,16 +1415,22 @@ class Workflow:
                 'calibrator', environment)
             self.wait(lambda: self.calibration_state is not None, 20.0, 'calibration interface')
         elif drive_session:
-            response = self.request_service('motor_get', GetParameters.Request(names=['track_m']), 6.0)
-            track = response.values[0].double_value if response and response.values else 0.0
-            if not math.isfinite(track) or track <= 0.0:
-                raise RuntimeError('请先在底盘参数文件中配置实测轮距 track_m')
+            if self.hardware:
+                response = self.request_service('motor_get', GetParameters.Request(names=['track_m']), 6.0)
+                track = response.values[0].double_value if response and response.values else 0.0
+                if not math.isfinite(track) or track <= 0.0:
+                    raise RuntimeError('请先在底盘参数文件中配置实测轮距 track_m')
+                simulated_arg = 'false'
+            else:
+                dims = json.loads((self.root / 'src/nav_car_description/models/wheelchair/dimensions.json').read_text())
+                track = float(dims['rear_track']) / 1000.0
+                simulated_arg = 'true'
             output = str(run / 'manual_drive.json')
             with self.lock:
                 self.drive_calibration['output'] = output
             self.start_process(['ros2', 'run', 'nav_car_control', 'drive_calibrator', '--ros-args',
-                '-p', 'use_sim_time:=false', '-p', 'exit_on_done:=false',
-                '-p', 'simulated:=false', '-p', 'workbench_phase:=manual',
+                '-p', f'use_sim_time:={ros_clock}', '-p', 'exit_on_done:=false',
+                '-p', f'simulated:={simulated_arg}', '-p', 'workbench_phase:=manual',
                 '-p', f'wheel_track:={track}', '-p', f'output_path:={output}'],
                 'drive_calibrator', environment)
             self.wait(lambda: self.calibration_state is not None, 20.0, 'calibration interface')
@@ -1625,11 +1591,11 @@ class Workflow:
         right_pm = int(trim.get('right_pm', 1000))
 
         output = self.path(self.session) / 'drive.json'
-        active = self.root / 'calibration/active_real_drive.json'
+        active = self.root / ('calibration/active_real_drive.json' if self.hardware else 'calibration/active_sim_drive.json')
         compact_result = {k: v for k, v in result.items() if k != 'segments'}
         write_json(output, compact_result)
         active.parent.mkdir(parents=True, exist_ok=True)
-        pending = active.with_name('active_real_drive.pending.json')
+        pending = active.with_name(active.stem + '.pending.json')
         write_json(pending, compact_result)
         response = self.request_service('motor_params', SetParameters.Request(parameters=[
             Parameter('left_trim_pm', value=left_pm).to_parameter_msg(),
@@ -1640,6 +1606,7 @@ class Workflow:
             reasons = [item.reason for item in (response.results if response else []) if not item.successful and item.reason]
             raise RuntimeError('; '.join(reasons) if reasons else '底盘未确认应用标定与 NVS 配平')
         pending.replace(active)
+        self._artifacts_cache = None
         with self.lock:
             drive['applied'] = True
         self.emit('drive_calibration_applied', rotation_source=result.get('rotation_source'),

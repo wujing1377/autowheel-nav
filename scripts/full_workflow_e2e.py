@@ -1,0 +1,396 @@
+#!/usr/bin/env python3
+"""Full end-to-end simulation E2E suite mirroring real wheelchair workflow.
+
+Covers:
+  Stage 0: Deployment-aware launcher in simulation mode + all 5 sensors/base telemetry
+  Stage 1: Drive calibration (hand-push local map -> lock -> virtual gamepad A-mode -> apply)
+  Stage 2: Autonomous "navigate while mapping" loop around the campus central flowerbed
+  Stage 3: Saved-map handoff navigation across the flowerbed obstacle with MPPI + live safety tuning
+"""
+
+import argparse
+from datetime import datetime
+import json
+import math
+import os
+from pathlib import Path
+import signal
+import subprocess
+import sys
+import time
+import urllib.error
+import urllib.request
+
+import rclpy
+from geometry_msgs.msg import PoseStamped, Twist
+from nav_msgs.msg import OccupancyGrid, Path as NavPath
+from rcl_interfaces.srv import GetParameters
+from rclpy.executors import SingleThreadedExecutor
+from rclpy.parameter import Parameter
+from rclpy.qos import DurabilityPolicy, QoSProfile, ReliabilityPolicy
+from std_msgs.msg import Bool, Empty, String
+
+from nav_car_control.drive_feedforward import DriveFeedforward
+from nav_car_control.xbox_gamepad import apply_deadzone, shape_curve
+from simulation_reference import SimulationReference
+
+
+def http_json(base_url, path, payload=None, timeout=10.0):
+    data = json.dumps(payload).encode('utf-8') if payload is not None else None
+    headers = {'Content-Type': 'application/json'} if data is not None else {}
+    req = urllib.request.Request(base_url + path, data=data, headers=headers)
+    try:
+        with urllib.request.urlopen(req, timeout=timeout) as resp:
+            return resp.status, json.loads(resp.read().decode('utf-8'))
+    except urllib.error.HTTPError as err:
+        return err.code, json.loads(err.read().decode('utf-8'))
+
+
+def http_code(base_url, path):
+    class NoRedirect(urllib.request.HTTPRedirectHandler):
+        def redirect_request(self, req, fp, code, msg, headers, newurl):
+            return None
+    opener = urllib.request.build_opener(NoRedirect)
+    try:
+        with opener.open(base_url + path, timeout=5.0) as resp:
+            return resp.status
+    except urllib.error.HTTPError as err:
+        return err.code
+
+
+def yaw_quat(yaw):
+    return {'x': 0.0, 'y': 0.0, 'z': math.sin(yaw / 2.0), 'w': math.cos(yaw / 2.0)}
+
+
+def check_reverse_steering_alignment():
+    """Verify normal-mode (B) reverse steering matches A-mode wheel asymmetry."""
+    # Back-left on stick: forward < 0, yaw > 0
+    fwd = apply_deadzone(0.8, 0.12) * -1.0  # -0.77 -> back
+    yaw = apply_deadzone(-0.6, 0.12) * -1.0  # +0.54 -> left
+    assert fwd < 0.0 and yaw > 0.0
+    yaw_aligned = -yaw if fwd < 0.0 else yaw
+    ang = shape_curve(yaw_aligned, 0.5)
+    assert ang < 0.0, f'Expected CW (<0) angular target on back-left stick, got {ang}'
+
+
+def main():
+    parser = argparse.ArgumentParser(description='Full wheelchair simulation workflow E2E')
+    parser.add_argument('--port', type=int, default=18080)
+    parser.add_argument('--bridge-port', type=int, default=19090)
+    parser.add_argument('--output', type=Path)
+    parser.add_argument('--skip-calibration', action='store_true')
+    args = parser.parse_args()
+
+    root = Path(__file__).resolve().parents[1]
+    if not os.environ.get('ROS_DOMAIN_ID'):
+        os.environ['ROS_DOMAIN_ID'] = '67'
+    if not os.environ.get('GZ_PARTITION'):
+        os.environ['GZ_PARTITION'] = 'nav-car-workflow-e2e'
+    os.environ['RMW_IMPLEMENTATION'] = 'rmw_cyclonedds_cpp'
+    os.environ['CYCLONEDDS_URI'] = f"file://{root / 'src/nav_car_bringup/config/cyclonedds_local.xml'}"
+
+    check_reverse_steering_alignment()
+    factory = DriveFeedforward(str(root / 'calibration/drive.json'))
+    assert abs(factory.duty(1.0) - 0.5) < 0.02, f'Expected duty(1.0 m/s) ~ 0.5, got {factory.duty(1.0)}'
+
+    out_dir = (args.output or root / 'log/workflow_e2e' / ('full-e2e-' + datetime.now().strftime('%Y%m%d-%H%M%S'))).resolve()
+    out_dir.mkdir(parents=True, exist_ok=True)
+    base_url = f'http://127.0.0.1:{args.port}'
+
+    dash_log = (out_dir / 'dashboard.log').open('w', encoding='utf-8')
+    dash = subprocess.Popen(
+        ['bash', str(root / 'scripts/run_workflow_dashboard.sh'), '--sim', str(args.port), str(args.bridge_port)],
+        cwd=root, stdout=dash_log, stderr=subprocess.STDOUT, start_new_session=True,
+    )
+
+    rclpy.init()
+    node = rclpy.create_node('full_workflow_e2e', parameter_overrides=[Parameter('use_sim_time', value=True)])
+    exec_ = SingleThreadedExecutor()
+    exec_.add_node(node)
+
+    push_pub = node.create_publisher(Twist, '/vehicle/push_cmd', 10)
+    joy_conn_pub = node.create_publisher(Bool, '/joy/connected', 10)
+    joy_cal_pub = node.create_publisher(String, '/joy/calibration_state', 10)
+    joy_raw_pub = node.create_publisher(Twist, '/joy/raw_wheels', 10)
+    joy_rel_pub = node.create_publisher(Empty, '/joy/release', 10)
+    goal_pub = node.create_publisher(PoseStamped, '/web/goal_pose', 10)
+
+    state = {'nav_status': '', 'map_cells': 0, 'plans': [], 'collision_stops': 0, 'truth_rows': []}
+    truth_ref = None
+
+    def on_nav_status(msg):
+        state['nav_status'] = msg.data
+
+    def on_map(msg):
+        state['map_cells'] = sum(1 for v in msg.data if v >= 0)
+
+    def on_plan(msg):
+        if msg.poses:
+            state['plans'].append([(p.pose.position.x, p.pose.position.y) for p in msg.poses])
+
+    map_qos = QoSProfile(depth=1, reliability=ReliabilityPolicy.RELIABLE, durability=DurabilityPolicy.TRANSIENT_LOCAL)
+    node.create_subscription(String, '/web/navigation_status', on_nav_status, 10)
+    node.create_subscription(OccupancyGrid, '/map', on_map, map_qos)
+    node.create_subscription(NavPath, '/plan', on_plan, 10)
+
+    ctrl_get = node.create_client(GetParameters, '/controller_server/get_parameters')
+    local_get = node.create_client(GetParameters, '/local_costmap/local_costmap/get_parameters')
+    global_get = node.create_client(GetParameters, '/global_costmap/global_costmap/get_parameters')
+    cm_get = node.create_client(GetParameters, '/collision_monitor/get_parameters')
+
+    report = {'passed': False, 'stages': {}, 'output': str(out_dir)}
+
+    def spin_step(dur=0.05):
+        end = time.monotonic() + dur
+        while time.monotonic() < end:
+            exec_.spin_once(timeout_sec=0.01)
+            if truth_ref is not None:
+                row = truth_ref.latest()
+                if row and (not state['truth_rows'] or row[0] > state['truth_rows'][-1][0]):
+                    state['truth_rows'].append(row)
+
+    def wait_until(pred, timeout, label):
+        deadline = time.monotonic() + timeout
+        while time.monotonic() < deadline:
+            if dash.poll() is not None:
+                raise RuntimeError(f'dashboard exited prematurely while waiting for {label}')
+            spin_step(0.1)
+            val = pred()
+            if val:
+                return val
+        raise RuntimeError(f'Timeout ({timeout}s) waiting for: {label}')
+
+    def get_status():
+        code, body = http_json(base_url, '/workflow/status')
+        if code != 200:
+            raise RuntimeError(f'/workflow/status returned HTTP {code}')
+        return body
+
+    def act(action, **kwargs):
+        code, body = http_json(base_url, '/workflow/action', {'action': action, **kwargs})
+        if code not in (200, 202):
+            raise RuntimeError(f'action {action} failed ({code}): {body}')
+        return wait_until(lambda: (lambda st: None if st.get('busy') else st)(get_status()), 90.0, f'action {action} finish')
+
+    def publish_goal(mx, my, myaw=0.0):
+        state['nav_status'] = ''
+        msg = PoseStamped()
+        msg.header.frame_id = 'map'
+        msg.header.stamp = node.get_clock().now().to_msg()
+        msg.pose.position.x = float(mx)
+        msg.pose.position.y = float(my)
+        q = yaw_quat(myaw)
+        msg.pose.orientation.x, msg.pose.orientation.y, msg.pose.orientation.z, msg.pose.orientation.w = (
+            q['x'], q['y'], q['z'], q['w']
+        )
+        goal_pub.publish(msg)
+
+    def drive_goal(mx, my, myaw=0.0, timeout=75.0):
+        state['nav_status'] = ''
+        publish_goal(mx, my, myaw)
+        # Wait briefly for Nav2 to leave idle or transition to arriving
+        deadline = time.monotonic() + timeout
+        saw_active = False
+        while time.monotonic() < deadline:
+            spin_step(0.2)
+            st = get_status()
+            ns = state['nav_status']
+            if ns and ns not in ('待命', ''):
+                saw_active = True
+            pose = st.get('pose')
+            if pose and math.hypot(pose[0] - mx, pose[1] - my) < 0.40 and ns == '已到达目标':
+                return st, ns
+            if saw_active and ns == '已到达目标':
+                return st, ns
+            if saw_active and ('失败' in ns or '取消' in ns):
+                raise RuntimeError(f'Navigation goal ({mx}, {my}) failed: {ns}')
+        raise RuntimeError(f'Navigation goal ({mx}, {my}) timed out; last status={state["nav_status"]!r}, pose={get_status().get("pose")}')
+
+    def query_param(client, name):
+        if not client.wait_for_service(timeout_sec=5.0):
+            raise RuntimeError(f'param service unavailable for {name}')
+        fut = client.call_async(GetParameters.Request(names=[name]))
+        wait_until(lambda: fut.done(), 6.0, f'get param {name}')
+        v = fut.result().values[0]
+        if v.type == 2:
+            return v.integer_value
+        if v.type == 3:
+            return v.double_value
+        if v.type == 4:
+            return v.string_value
+        return None
+
+    try:
+        # ---- Stage 0: Launcher & Simulation Environment ----
+        wait_until(lambda: http_code(base_url, '/workflow/status') == 200, 30.0, 'dashboard HTTP ready')
+        for route in ('/setup.html', '/telemetry.js', '/setup.js', '/navigation.js', '/drive-calibration.js', '/workbench.css'):
+            assert http_code(base_url, route) == 200, f'{route} did not return 200'
+        assert http_code(base_url, '/navigation.html') == 302, 'idle /navigation.html should redirect to /setup.html'
+
+        st0 = get_status()
+        assert st0['environment']['kind'] == 'simulation', f'expected simulation workbench, got {st0["environment"]["kind"]}'
+        st0 = act('start_environment', scenario='campus', gui=False)
+        assert st0['environment']['status'] == 'running' and st0['environment']['ready'], st0['environment']
+        truth_ref = SimulationReference()
+        wait_until(lambda: all(get_status()['telemetry']['sensors'].get(k, {}).get('online') for k in ('c16', 'imu', 'n10', 'n10_right', 'gnss')),
+                   25.0, 'all 5 simulated sensors online')
+        st0 = get_status()
+        assert st0['telemetry']['base']['connected'] is True
+        assert st0['telemetry']['base']['trim']['queried'] is True
+        assert st0['environment']['joy_state'] == 'released'
+        report['stages']['stage0_env'] = {'passed': True, 'sensors': st0['telemetry']['sensors']}
+        print('[E2E] Stage 0 passed: simulation workbench + 5 sensors + aligned motor ready', flush=True)
+
+        # ---- Stage 1: Real-Flow Drive Calibration ----
+        cal_path = 'calibration/drive.json'
+        if not args.skip_calibration:
+            st1 = act('start_drive_calibration')
+            assert st1['module'] == 'drive_calibration' and st1['session_open']
+            wait_until(lambda: get_status()['ndt_health'] == 'healthy', 30.0, 'calibration NDT healthy')
+            # Push wheelchair forward along promenade to build local keyframes
+            push_msg = Twist()
+            push_msg.linear.x = 0.50
+            for _ in range(32):
+                push_pub.publish(push_msg)
+                spin_step(0.1)
+            push_pub.publish(Twist())
+            wait_until(lambda: (get_status().get('keyframes') or 0) >= 3, 25.0, 'calibration keyframes >= 3')
+
+            st1 = act('drive_lock_map')
+            assert st1['drive_calibration']['map_locked'] is True
+
+            # Exercise virtual gamepad A-mode segment recording (forward & spin_ccw)
+            def pub_joy_raw(left, right, settled=True):
+                joy_conn_pub.publish(Bool(data=True))
+                joy_cal_pub.publish(String(data=json.dumps({
+                    'connected': True, 'mode': 'calibration_raw', 'armed': True,
+                    'gear_index': 1, 'gear_duty': 0.4, 'gears': [0.2, 0.4, 0.6, 0.8, 1.0],
+                    'target_left': left, 'target_right': right,
+                    'cmd_left': left, 'cmd_right': right,
+                    'ramped_settled': settled, 'braking': False, 'wait_neutral': False,
+                })))
+                rw = Twist()
+                rw.linear.x = float(left)
+                rw.linear.y = float(right)
+                joy_raw_pub.publish(rw)
+
+            # Warmup/straight + spin_ccw + reverse + spin_cw pulses
+            for left, right, secs in ((0.4, 0.4, 2.6), (-0.4, -0.4, 2.6), (-0.1, 0.1, 2.6), (0.1, -0.1, 2.6)):
+                t0 = time.monotonic()
+                while time.monotonic() - t0 < secs:
+                    pub_joy_raw(left, right, True)
+                    spin_step(0.05)
+                t0 = time.monotonic()
+                while time.monotonic() - t0 < 1.2:
+                    pub_joy_raw(0.0, 0.0, False)
+                    spin_step(0.05)
+
+            joy_cal_pub.publish(String(data=json.dumps({
+                'connected': True, 'mode': 'velocity', 'armed': False,
+                'gear_index': 1, 'gear_duty': 0.4, 'gears': [0.2, 0.4, 0.6, 0.8, 1.0],
+                'target_left': 0.0, 'target_right': 0.0, 'cmd_left': 0.0, 'cmd_right': 0.0,
+                'ramped_settled': False, 'braking': False, 'wait_neutral': False,
+            })))
+            joy_rel_pub.publish(Empty())
+            spin_step(0.3)
+
+            st1 = wait_until(lambda: (lambda s: s if s['drive_calibration'].get('straight_ready') else None)(get_status()),
+                             15.0, 'calibration straight_ready')
+            assert len(st1['drive_calibration']['segments']) >= 2
+            st1 = act('drive_apply')
+            assert st1['drive_calibration']['applied'] is True
+            assert (root / 'calibration/active_sim_drive.json').is_file()
+            cal_path = st1['session'] + '/drive.json'
+            act('stop')
+            report['stages']['stage1_calibration'] = {'passed': True, 'segments': len(st1['drive_calibration']['segments'])}
+            print(f'[E2E] Stage 1 passed: manual calibration recorded {len(st1["drive_calibration"]["segments"])} segments', flush=True)
+
+        # ---- Stage 2: Autonomous Navigate-While-Mapping around Central Flowerbed ----
+        st2 = act('start_mapping', artifact=cal_path,
+                  sensors={'n10': True, 'gnss': True},
+                  settings={'nav_speed_mps': 0.65, 'stop_front_m': 0.90, 'inflation_radius': 0.50, 'min_obstacle_height': 0.08})
+        wait_until(lambda: get_status().get('navigation_ready'), 60.0, 'mapping Nav2 ready')
+        assert http_code(base_url, '/navigation.html') == 200
+        assert query_param(ctrl_get, 'FollowPath.plugin') == 'nav2_mppi_controller::MPPIController'
+
+        # Fountain basin in campus.sdf is at world (24, 20), r=2.70m -> map (0.0, 17.0)
+        mapping_loop = [
+            (0.0, 11.5, 1.57),
+            (-4.0, 17.0, 1.57),
+            (0.0, 23.0, 0.0),
+            (4.0, 17.0, -1.57),
+            (0.0, 11.5, 3.14),
+        ]
+        for gx, gy, gyaw in mapping_loop:
+            drive_goal(gx, gy, gyaw, timeout=85.0)
+        spin_step(1.0)
+        st2 = act('save_map', name='campus-flowerbed-e2e')
+        assert st2['saved'] is True and st2['keyframes'] >= 8
+        assert state['map_cells'] > 500, f'too few mapped cells: {state["map_cells"]}'
+        min_clear_map = min(
+            math.hypot(r[1] - 24.0, r[2] - 20.0) - 2.70 - 0.30
+            for r in state['truth_rows']
+        ) if state['truth_rows'] else 99.0
+        assert min_clear_map > 0.05, f'Wheelchair hit flowerbed during mapping! clearance={min_clear_map:.3f}m'
+        report['stages']['stage2_mapping'] = {
+            'passed': True, 'keyframes': st2['keyframes'],
+            'map_cells': state['map_cells'], 'min_flowerbed_clearance_m': round(min_clear_map, 3),
+        }
+        print(f'[E2E] Stage 2 passed: mapped flowerbed loop ({st2["keyframes"]} KF, clearance {min_clear_map:.2f}m)', flush=True)
+
+        # ---- Stage 3: Handoff Navigation + MPPI Detour + Dynamic Safety Tuning ----
+        state['plans'].clear()
+        st3 = act('handoff_navigation', settings={
+            'nav_speed_mps': 0.65, 'stop_front_m': 0.96, 'inflation_radius': 0.55, 'min_obstacle_height': 0.08
+        })
+        wait_until(lambda: get_status().get('navigation_ready') and get_status().get('ndt_health') == 'healthy',
+                   60.0, 'navigation handoff ready & NDT healthy')
+
+        # Cross-flowerbed goal: straight line from (0, 11.5) to (0, 23.0) passes directly through fountain (0, 17)!
+        drive_goal(0.0, 23.0, 1.57, timeout=90.0)
+        detour_xs = [abs(x) for path in state['plans'] for x, y in path if 14.5 <= y <= 19.5]
+        assert detour_xs and max(detour_xs) > 2.5, f'Expected MPPI/Smac detour around fountain, got max|x|={max(detour_xs, default=0)}'
+
+        # Live tuning of all 4 safety parameters
+        st3 = act('set_navigation_speed', settings={
+            'nav_speed_mps': 0.80, 'stop_front_m': 1.15, 'inflation_radius': 0.65, 'min_obstacle_height': 0.10
+        })
+        assert abs(query_param(ctrl_get, 'FollowPath.vx_max') - 0.80) < 1e-3
+        assert abs(query_param(local_get, 'inflation_layer.inflation_radius') - 0.65) < 1e-3
+        assert abs(query_param(global_get, 'inflation_layer.inflation_radius') - 0.65) < 1e-3
+        assert abs(query_param(local_get, 'voxel_layer.lidar_3d.min_obstacle_height') - 0.10) < 1e-3
+        assert '1.15' in query_param(cm_get, 'PolygonStop.points')
+
+        # Return navigation at updated speed & inflation
+        drive_goal(0.0, 11.5, -1.57, timeout=90.0)
+        act('stop')
+        act('stop_environment')
+
+        report['stages']['stage3_navigation'] = {
+            'passed': True,
+            'max_detour_x_m': round(max(detour_xs), 3),
+            'tuned_settings': st3['settings'],
+        }
+        report['passed'] = True
+        print('[E2E] Stage 3 passed: MPPI flowerbed obstacle avoidance + live safety param tuning', flush=True)
+    finally:
+        (out_dir / 'report.json').write_text(json.dumps(report, indent=2, ensure_ascii=False) + '\n', encoding='utf-8')
+        try:
+            http_json(base_url, '/workflow/action', {'action': 'stop_environment'}, timeout=5.0)
+        except Exception:
+            pass
+        if dash.poll() is None:
+            os.killpg(os.getpgid(dash.pid), signal.SIGTERM)
+            dash.wait(timeout=15)
+        dash_log.close()
+        node.destroy_node()
+        if rclpy.ok():
+            rclpy.try_shutdown()
+
+    if not report['passed']:
+        sys.exit(1)
+    print(json.dumps(report, indent=2, ensure_ascii=False))
+
+
+if __name__ == '__main__':
+    main()

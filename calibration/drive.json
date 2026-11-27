@@ -1,332 +1,50 @@
 {
-  "angular_curve": [
-    {
-      "angular_speed_radps": 1.3404267006565708e-05,
-      "duty": 0.15
-    },
-    {
-      "angular_speed_radps": 0.6827156049438892,
-      "duty": 0.25
-    },
-    {
-      "angular_speed_radps": 1.5987127175114146,
-      "duty": 0.4
-    },
-    {
-      "angular_speed_radps": 2.028280318396091,
-      "duty": 0.5
-    },
-    {
-      "angular_speed_radps": 2.51235316604607,
-      "duty": 0.65
-    },
-    {
-      "angular_speed_radps": 3.2366155660762743,
-      "duty": 1.0
-    },
-    {
-      "angular_speed_radps": -8.546248752347667e-06,
-      "duty": -0.15
-    },
-    {
-      "angular_speed_radps": -0.7076738075645062,
-      "duty": -0.25
-    },
-    {
-      "angular_speed_radps": -1.6359626810251309,
-      "duty": -0.4
-    },
-    {
-      "angular_speed_radps": -2.0633648457533127,
-      "duty": -0.5
-    },
-    {
-      "angular_speed_radps": -2.5508015036325666,
-      "duty": -0.65
-    },
-    {
-      "angular_speed_radps": -3.2569567014566045,
-      "duty": -1.0
-    }
-  ],
+  "version": 3,
+  "model": "simulation curve aligned with real wheelchair factory curve",
+  "wheel_track_m": 0.51,
+  "linear_direction": "forward_mirrored_reverse",
+  "rotation_source": "measured",
   "curve": [
-    {
-      "duty": 0.1,
-      "speed_mps": 0.13549510314806557
-    },
-    {
-      "duty": 0.2,
-      "speed_mps": 0.27696629634976855
-    },
-    {
-      "duty": 0.4,
-      "speed_mps": 0.559051822349756
-    },
-    {
-      "duty": 0.6,
-      "speed_mps": 0.8554833008286661
-    },
-    {
-      "duty": 0.8,
-      "speed_mps": 1.133613684526988
-    },
-    {
-      "duty": 1.0,
-      "speed_mps": 1.4165217706614364
-    },
-    {
-      "duty": -0.1,
-      "speed_mps": -0.13745619534658768
-    },
-    {
-      "duty": -0.2,
-      "speed_mps": -0.2792323994877657
-    },
-    {
-      "duty": -0.4,
-      "speed_mps": -0.5683379696344254
-    },
-    {
-      "duty": -0.6,
-      "speed_mps": -0.8600061675822088
-    },
-    {
-      "duty": -0.8,
-      "speed_mps": -1.1396192348950174
-    },
-    {
-      "duty": -1.0,
-      "speed_mps": -1.4246752228544586
-    }
+    {"duty": -1.0, "speed_mps": -1.91},
+    {"duty": -0.8, "speed_mps": -1.57},
+    {"duty": -0.6, "speed_mps": -1.2},
+    {"duty": -0.4, "speed_mps": -0.8},
+    {"duty": -0.2, "speed_mps": -0.37},
+    {"duty": -0.1, "speed_mps": -0.15},
+    {"duty": -0.05, "speed_mps": -0.04},
+    {"duty": -0.03, "speed_mps": 0.0},
+    {"duty": 0.03, "speed_mps": 0.0},
+    {"duty": 0.05, "speed_mps": 0.04},
+    {"duty": 0.1, "speed_mps": 0.15},
+    {"duty": 0.2, "speed_mps": 0.37},
+    {"duty": 0.3, "speed_mps": 0.58},
+    {"duty": 0.4, "speed_mps": 0.8},
+    {"duty": 0.5, "speed_mps": 1.0},
+    {"duty": 0.6, "speed_mps": 1.2},
+    {"duty": 0.7, "speed_mps": 1.39},
+    {"duty": 0.8, "speed_mps": 1.57},
+    {"duty": 0.9, "speed_mps": 1.74},
+    {"duty": 1.0, "speed_mps": 1.91}
   ],
-  "imu_accel_sign": 1.0,
-  "imu_static_bias_mps2": 0.00537536647595592,
-  "max_segment_distance_m": 20.0,
-  "model": "differential-drive linear/angular feedforward",
-  "samples": [
-    {
-      "acceleration_mps2": 0.05490277831505608,
-      "distance_m": 0.43040766231360833,
-      "duty": 0.1,
-      "kind": "linear",
-      "lidar_speed_mps": 0.13587300208500988,
-      "max_lateral_error_m": 0.006874019563860079,
-      "speed_mps": 0.13549510314806557
-    },
-    {
-      "acceleration_mps2": -0.05996208438561973,
-      "distance_m": -0.46757780892892215,
-      "duty": -0.1,
-      "kind": "linear",
-      "lidar_speed_mps": -0.13664118459605595,
-      "max_lateral_error_m": 0.001726857873514136,
-      "speed_mps": -0.13745619534658768
-    },
-    {
-      "acceleration_mps2": 0.11754621241961846,
-      "distance_m": 0.9459251287417626,
-      "duty": 0.2,
-      "kind": "linear",
-      "lidar_speed_mps": 0.2825253859629097,
-      "max_lateral_error_m": 0.0024797847233582054,
-      "speed_mps": 0.27696629634976855
-    },
-    {
-      "acceleration_mps2": -0.13546374236947092,
-      "distance_m": -0.9033107946507489,
-      "duty": -0.2,
-      "kind": "linear",
-      "lidar_speed_mps": -0.2791271019984192,
-      "max_lateral_error_m": 0.0038157657711578147,
-      "speed_mps": -0.2792323994877657
-    },
-    {
-      "acceleration_mps2": 0.2530531270683608,
-      "distance_m": 1.888036576350156,
-      "duty": 0.4,
-      "kind": "linear",
-      "lidar_speed_mps": 0.5686720464549795,
-      "max_lateral_error_m": 0.0036745141803591515,
-      "speed_mps": 0.559051822349756
-    },
-    {
-      "acceleration_mps2": -0.26417509473183304,
-      "distance_m": -1.8281707807279595,
-      "duty": -0.4,
-      "kind": "linear",
-      "lidar_speed_mps": -0.5687541217049542,
-      "max_lateral_error_m": 0.005131324229231663,
-      "speed_mps": -0.5683379696344254
-    },
-    {
-      "acceleration_mps2": 0.41922876829820455,
-      "distance_m": 2.8261265145102548,
-      "duty": 0.6,
-      "kind": "linear",
-      "lidar_speed_mps": 0.8574531423007692,
-      "max_lateral_error_m": 0.00680321675099553,
-      "speed_mps": 0.8554833008286661
-    },
-    {
-      "acceleration_mps2": -0.40897384273201687,
-      "distance_m": -2.806630833246643,
-      "duty": -0.6,
-      "kind": "linear",
-      "lidar_speed_mps": -0.8596849916626068,
-      "max_lateral_error_m": 0.004935620925722185,
-      "speed_mps": -0.8600061675822088
-    },
-    {
-      "acceleration_mps2": 0.5686252379870249,
-      "distance_m": 3.7919000849133773,
-      "duty": 0.8,
-      "kind": "linear",
-      "lidar_speed_mps": 1.1407040235382686,
-      "max_lateral_error_m": 0.006438416885469802,
-      "speed_mps": 1.133613684526988
-    },
-    {
-      "acceleration_mps2": -0.4908200550871006,
-      "distance_m": -3.795160044174884,
-      "duty": -0.8,
-      "kind": "linear",
-      "lidar_speed_mps": -1.1427060568424299,
-      "max_lateral_error_m": 0.006522707604792953,
-      "speed_mps": -1.1396192348950174
-    },
-    {
-      "acceleration_mps2": 0.6732398690586886,
-      "distance_m": 4.8071543756961885,
-      "duty": 1.0,
-      "kind": "linear",
-      "lidar_speed_mps": 1.4283386675152492,
-      "max_lateral_error_m": 0.006892568118858099,
-      "speed_mps": 1.4165217706614364
-    },
-    {
-      "acceleration_mps2": -0.6761723352183822,
-      "distance_m": -4.768688097704257,
-      "duty": -1.0,
-      "kind": "linear",
-      "lidar_speed_mps": -1.426912142318217,
-      "max_lateral_error_m": 0.007551224087666527,
-      "speed_mps": -1.4246752228544586
-    },
-    {
-      "angle_rad": -1.7295387806370854e-05,
-      "angular_acceleration_radps2": 6.968194829872625e-05,
-      "angular_speed_radps": -1.3404267006565708e-05,
-      "duty": 0.15,
-      "kind": "angular",
-      "lidar_angular_speed_radps": 3.139215058999353e-05,
-      "max_lateral_error_m": 0.002330818682035856
-    },
-    {
-      "angle_rad": 8.747738320380395e-06,
-      "angular_acceleration_radps2": -4.5212375268568173e-05,
-      "angular_speed_radps": 8.546248752347667e-06,
-      "duty": -0.15,
-      "kind": "angular",
-      "lidar_angular_speed_radps": -2.7448312418225552e-05,
-      "max_lateral_error_m": 0.0013600616480206572
-    },
-    {
-      "angle_rad": 2.116713795985561,
-      "angular_acceleration_radps2": 0.3682911623581465,
-      "angular_speed_radps": 0.6827156049438892,
-      "duty": 0.25,
-      "kind": "angular",
-      "lidar_angular_speed_radps": 0.6767626937295547,
-      "max_lateral_error_m": 0.0694071336324931
-    },
-    {
-      "angle_rad": -2.069738734513521,
-      "angular_acceleration_radps2": -0.3585893169968855,
-      "angular_speed_radps": -0.7076738075645062,
-      "duty": -0.25,
-      "kind": "angular",
-      "lidar_angular_speed_radps": -0.7048974573738785,
-      "max_lateral_error_m": 0.030600998110205453
-    },
-    {
-      "angle_rad": 5.186361961309807,
-      "angular_acceleration_radps2": 0.8934826700463527,
-      "angular_speed_radps": 1.5987127175114146,
-      "duty": 0.4,
-      "kind": "angular",
-      "lidar_angular_speed_radps": 1.6319082975387613,
-      "max_lateral_error_m": 0.14833493608808782
-    },
-    {
-      "angle_rad": -5.141009409223693,
-      "angular_acceleration_radps2": -0.8415239242318286,
-      "angular_speed_radps": -1.6359626810251309,
-      "duty": -0.4,
-      "kind": "angular",
-      "lidar_angular_speed_radps": -1.6278787510660484,
-      "max_lateral_error_m": 0.12657927204868444
-    },
-    {
-      "angle_rad": 6.7770340035306385,
-      "angular_acceleration_radps2": 1.053643070314748,
-      "angular_speed_radps": 2.028280318396091,
-      "duty": 0.5,
-      "kind": "angular",
-      "lidar_angular_speed_radps": 2.021577693011648,
-      "max_lateral_error_m": 0.16740815254791885
-    },
-    {
-      "angle_rad": -6.818218443785803,
-      "angular_acceleration_radps2": -1.0172771290332723,
-      "angular_speed_radps": -2.0633648457533127,
-      "duty": -0.5,
-      "kind": "angular",
-      "lidar_angular_speed_radps": -2.0626394775143764,
-      "max_lateral_error_m": 0.1986269637863927
-    },
-    {
-      "angle_rad": 8.66471824446787,
-      "angular_acceleration_radps2": 1.2144429007387991,
-      "angular_speed_radps": 2.51235316604607,
-      "duty": 0.65,
-      "kind": "angular",
-      "lidar_angular_speed_radps": 2.5131234814912444,
-      "max_lateral_error_m": 0.1883637839056267
-    },
-    {
-      "angle_rad": -8.768794890736238,
-      "angular_acceleration_radps2": -1.2184085945461953,
-      "angular_speed_radps": -2.5508015036325666,
-      "duty": -0.65,
-      "kind": "angular",
-      "lidar_angular_speed_radps": -2.5506040202185543,
-      "max_lateral_error_m": 0.17638838015687228
-    },
-    {
-      "angle_rad": 11.753153861055168,
-      "angular_acceleration_radps2": 1.3091779473290754,
-      "angular_speed_radps": 3.2366155660762743,
-      "duty": 1.0,
-      "kind": "angular",
-      "lidar_angular_speed_radps": 3.2354994943922697,
-      "max_lateral_error_m": 0.23284534264297718
-    },
-    {
-      "angle_rad": -11.718162617201003,
-      "angular_acceleration_radps2": -1.2597189067262455,
-      "angular_speed_radps": -3.2569567014566045,
-      "duty": -1.0,
-      "kind": "angular",
-      "lidar_angular_speed_radps": -3.2425065040588685,
-      "max_lateral_error_m": 0.27720241511315036
-    }
-  ],
-  "version": 2,
-  "warmup": {
-    "explored_back_m": -0.011,
-    "explored_front_m": 5.548,
-    "keyframes": 25,
-    "map_points": 43761,
-    "push_path_m": 11.072
-  }
+  "angular_curve": [
+    {"duty": -1.0, "angular_speed_radps": -7.22},
+    {"duty": -0.8, "angular_speed_radps": -5.95},
+    {"duty": -0.6, "angular_speed_radps": -4.54},
+    {"duty": -0.4, "angular_speed_radps": -3.01},
+    {"duty": -0.25, "angular_speed_radps": -1.81},
+    {"duty": -0.2, "angular_speed_radps": -1.4},
+    {"duty": -0.1, "angular_speed_radps": -0.58},
+    {"duty": -0.05, "angular_speed_radps": -0.17},
+    {"duty": -0.03, "angular_speed_radps": 0.0},
+    {"duty": 0.03, "angular_speed_radps": 0.0},
+    {"duty": 0.05, "angular_speed_radps": 0.17},
+    {"duty": 0.1, "angular_speed_radps": 0.58},
+    {"duty": 0.15, "angular_speed_radps": 0.99},
+    {"duty": 0.2, "angular_speed_radps": 1.4},
+    {"duty": 0.25, "angular_speed_radps": 1.81},
+    {"duty": 0.4, "angular_speed_radps": 3.01},
+    {"duty": 0.6, "angular_speed_radps": 4.54},
+    {"duty": 0.8, "angular_speed_radps": 5.95},
+    {"duty": 1.0, "angular_speed_radps": 7.22}
+  ]
 }

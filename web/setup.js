@@ -88,13 +88,23 @@ function update(state) {
     return;
   }
   const world = state.environment;
+  const isHardware = world.kind === 'hardware';
   const connected = world.status === 'running';
   const locked = connected || state.busy || requested;
   const calibrations = (state.artifacts?.calibrations || []).filter(c => c.environment === world.kind);
   const maps = (state.artifacts?.maps || []).filter(m => m.environment === world.kind);
 
+  byId('env-card-title').textContent = isHardware ? '传感器' : '仿真环境';
+  byId('refresh-ports').hidden = !isHardware;
+  byId('real-form').hidden = !isHardware;
+  byId('sim-form').hidden = isHardware;
+  byId('imu-mission-card').hidden = !isHardware;
+  document.querySelectorAll('.imu-fw-row').forEach(el => { el.hidden = !isHardware; });
+
   byId('env-dot').className = 'dot ' + (connected ? 'ok' : state.action === 'start_environment' ? 'warn' : '');
-  byId('env-text').textContent = connected ? '端口已连接' : state.action === 'start_environment' ? '连接中…' : '待连接端口';
+  byId('env-text').textContent = isHardware
+    ? (connected ? '端口已连接' : state.action === 'start_environment' ? '连接中…' : '待连接端口')
+    : (connected ? '仿真运行中' : state.action === 'start_environment' ? '启动仿真中…' : '仿真待启动');
 
   const bInfo = baseStatusInfo(state);
   byId('esp-dot').className = 'dot ' + (connected || world.base_connected ? bInfo.level : state.action === 'start_environment' ? 'warn' : '');
@@ -155,7 +165,7 @@ function update(state) {
   }
 
   syncSelect(byId('calib-select'), calibrations, '需先标定', c => c.path, c => {
-    if (c.path === 'calibration/real_drive.json') return '出厂默认标定';
+    if (c.path === 'calibration/real_drive.json' || c.path === 'calibration/drive.json') return '出厂默认标定';
     const dir = c.path.split('/').at(-2) || '';
     const m = dir.match(/^\d{4}(\d{2})(\d{2})-(\d{2})(\d{2})/);
     return m ? `${m[1]}-${m[2]} ${m[3]}:${m[4]} 实测` : dir;
@@ -164,9 +174,25 @@ function update(state) {
   const activeCal = calibrations.find(c => c.path === byId('calib-select').value) || calibrations[0];
   renderCalibCurve(activeCal);
 
+  if (!isHardware) {
+    const scenarios = Object.entries(world.scenarios || {}).map(([id, row]) => ({ id, label: row.label || id }));
+    syncSelect(byId('scenario'), scenarios, '校园广场', s => s.id, s => s.label);
+    byId('scenario').disabled = locked;
+    byId('sim-gui').disabled = locked;
+    const simBtn = byId('sim-toggle');
+    simBtn.disabled = state.busy || requested;
+    simBtn.className = (connected ? 'btn-secondary' : 'btn-primary') + ' btn-lg';
+    simBtn.textContent = connected
+      ? (state.action === 'stop_environment' ? '停止中…' : '停止仿真')
+      : (state.action === 'start_environment' ? '启动中…' : '启动仿真');
+    const guiBtn = byId('open-gz-gui');
+    guiBtn.hidden = !connected || Boolean(world.gui_open);
+    guiBtn.disabled = state.busy || requested;
+  }
+
   const ports = world.hardware?.sensor_ports || {};
-  const hasN10 = Boolean(ports.n10 || ports.n10_right);
-  const hasGnss = Boolean(ports.gnss);
+  const hasN10 = isHardware ? Boolean(ports.n10 || ports.n10_right) : true;
+  const hasGnss = isHardware ? Boolean(ports.gnss) : true;
   for (const id of ['map-n10', 'nav-n10']) {
     const el = byId(id);
     if (!el) continue;
@@ -181,7 +207,7 @@ function update(state) {
   }
 
   byId('next').classList.toggle('locked', !connected);
-  byId('enter').disabled = !connected || !world.imu_calibration_ready || state.busy || requested;
+  byId('enter').disabled = !isHardware || !connected || !world.imu_calibration_ready || state.busy || requested;
   byId('enter-drive').disabled = !connected || !world.ready || state.busy || requested;
   byId('calib-select').disabled = !calibrations.length || state.busy || requested;
   byId('enter-mapping').disabled = !connected || !world.ready || !calibrations.length || state.busy || requested;
@@ -191,7 +217,7 @@ function update(state) {
   for (const id of [...keys, 'refresh-ports']) {
     byId(id).disabled = locked;
   }
-  if (!portsLoaded && !state.busy) {
+  if (isHardware && !portsLoaded && !state.busy) {
     loadPorts();
   }
   const connect = byId('connect');
@@ -201,10 +227,11 @@ function update(state) {
     ? (state.action === 'stop_environment' ? '断开中…' : '断开端口')
     : (state.action === 'start_environment' ? '连接中…' : '连接端口');
   const ACTION_LABELS = {
-    start_environment: '正在连接端口…',
-    stop_environment: '正在断开端口…',
+    start_environment: isHardware ? '正在连接端口…' : '正在启动 Gazebo 仿真环境…',
+    stop_environment: isHardware ? '正在断开端口…' : '正在关闭仿真环境…',
+    open_gazebo: '正在打开 Gazebo 窗口…',
     start_imu_calibration: '正在启动 H30 IMU 与标定会话…',
-    start_drive_calibration: '正在启动 C16 / IMU 与标定会话…',
+    start_drive_calibration: isHardware ? '正在启动 C16 / IMU 与标定会话…' : '正在启动仿真油门标定会话…',
     start_mapping: '正在启动传感器与建图会话…',
     start_navigation: '正在启动传感器与导航会话…',
     stop: '正在停止当前会话…',
@@ -241,6 +268,18 @@ byId('real-form').onsubmit = event => {
     .map(key => [key, byId(key).value]));
   submit('start_environment', { hardware: { source: 'sensors', sensor_ports } });
 };
+byId('sim-form').onsubmit = event => {
+  event.preventDefault();
+  if (current?.environment?.status === 'running') {
+    submit('stop_environment');
+    return;
+  }
+  submit('start_environment', {
+    scenario: byId('scenario').value || 'campus',
+    gui: Boolean(byId('sim-gui').checked),
+  });
+};
+byId('open-gz-gui').onclick = () => submit('open_gazebo');
 byId('enter').onclick = () => submit('start_imu_calibration');
 byId('enter-drive').onclick = () => submit('start_drive_calibration');
 byId('enter-mapping').onclick = () => submit('start_mapping', {
