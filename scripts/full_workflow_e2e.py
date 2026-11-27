@@ -241,7 +241,7 @@ def main():
 
     def drive_goal(mx, my, myaw=0.0, timeout=75.0, wait_free=False):
         if wait_free:
-            wait_until(lambda: map_cell_free(mx, my), 15.0, f'map cell ({mx}, {my}) free')
+            wait_until(lambda: map_cell_free(mx, my), 25.0, f'map cell ({mx}, {my}) free')
         state['nav_status'] = ''
         publish_goal(mx, my, myaw)
         # Wait briefly for Nav2 to leave idle or transition to arriving
@@ -424,7 +424,9 @@ def main():
             (0.0, 5.5, 1.57),
             (0.0, 11.5, 1.57),
             (-4.0, 17.0, 1.57),
+            (-3.5, 21.5, 0.78),
             (0.0, 23.0, 0.0),
+            (3.5, 21.5, -0.78),
             (4.0, 17.0, -1.57),
             (0.0, 11.5, 3.14),
         ]
