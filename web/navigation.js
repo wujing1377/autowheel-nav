@@ -306,8 +306,11 @@ function update(next) {
   byId('auth-nav').className = 'auth-opt ' + (!joyActive ? 'active-nav' : '');
   byId('auth-nav').disabled = !joyActive;
 
-  if (state.pose && state.pose_fresh) {
-    pose = state.pose;
+  const displayPose = (state.pose && state.pose_fresh)
+    ? state.pose
+    : (state.fused_pose && state.ndt_health !== 'waiting' ? state.fused_pose : null);
+  if (displayPose) {
+    pose = displayPose;
     if (!centeredOnce) {
       center = pose.slice(0, 2);
       centeredOnce = true;
