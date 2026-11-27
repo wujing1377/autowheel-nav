@@ -16,7 +16,7 @@
       </Peers>
     </Discovery>
     <Internal>
-      <SocketReceiveBufferSize min="10MB"/>
+      <SocketReceiveBufferSize min="1MB" max="10MB"/>
       <Watermarks>
         <WhcHigh>500kB</WhcHigh>
       </Watermarks>
