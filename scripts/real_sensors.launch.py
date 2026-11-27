@@ -46,7 +46,7 @@ def generate_launch_description():
              ExecuteProcess(cmd=[sys.executable, str(root / 'scripts/sensor_view_node.py'),
                                  '--ros-args', '-p', 'use_sim_time:=false'],
                             condition=IfCondition(LaunchConfiguration('web')), output='screen')]
-    for process in [sensor, *drivers]:
+    for process in [sensor, self_filter, *drivers]:
         nodes.append(RegisterEventHandler(OnProcessExit(target_action=process,
                      on_exit=[Shutdown(reason='Hardware driver or adapter exited')])))
     for frame, transform in config['extrinsics'].items():

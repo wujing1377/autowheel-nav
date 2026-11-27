@@ -379,8 +379,28 @@ def main():
             cal_path = st1['session'] + '/drive.json'
             # Return near spawn origin before ending Stage 1 so campus map frame aligns cleanly
             t_ret = time.monotonic()
-            while time.monotonic() - t_ret < 3.0:
-                pub_joy_vel(-0.55)
+            while time.monotonic() - t_ret < 18.0:
+                pose = get_status().get('pose')
+                if not pose:
+                    pub_joy_vel(-0.55)
+                    spin_step(0.1)
+                    continue
+                rx, ry, ryaw = pose
+                dist = math.hypot(rx, ry)
+                if dist < 0.35 and abs(math.atan2(math.sin(ryaw), math.cos(ryaw))) < 0.20:
+                    break
+                if dist >= 0.35:
+                    target_heading = math.atan2(-ry, -rx)
+                    err = math.atan2(math.sin(target_heading - ryaw), math.cos(target_heading - ryaw))
+                    if abs(err) > 2.2:
+                        # Target is behind the wheelchair: reverse smoothly toward origin.
+                        rev_err = math.atan2(math.sin(target_heading + math.pi - ryaw), math.cos(target_heading + math.pi - ryaw))
+                        pub_joy_vel(-min(0.55, 0.30 + 0.35 * dist), max(-0.6, min(0.6, 1.2 * rev_err)))
+                    else:
+                        pub_joy_vel(min(0.55, 0.30 + 0.35 * dist) if abs(err) < 0.8 else 0.0, max(-0.7, min(0.7, 1.4 * err)))
+                else:
+                    yaw_err = math.atan2(math.sin(-ryaw), math.cos(-ryaw))
+                    pub_joy_vel(0.0, max(-0.6, min(0.6, 1.4 * yaw_err)))
                 spin_step(0.1)
             pub_joy_vel(0.0)
             joy_rel_pub.publish(Empty())
