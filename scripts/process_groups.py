@@ -1,8 +1,29 @@
+import ctypes
 import os
 from pathlib import Path
 import signal
 import subprocess
 import time
+
+
+_PR_SET_PDEATHSIG = 1
+_LIBC = None
+
+
+def _set_pdeathsig(sig=signal.SIGTERM):
+    global _LIBC
+    try:
+        if _LIBC is None:
+            _LIBC = ctypes.CDLL('libc.so.6', use_errno=False)
+        _LIBC.prctl(
+            ctypes.c_int(_PR_SET_PDEATHSIG),
+            ctypes.c_ulong(int(sig)),
+            ctypes.c_ulong(0),
+            ctypes.c_ulong(0),
+            ctypes.c_ulong(0),
+        )
+    except OSError:
+        pass
 
 
 def live_group_pids(group):
@@ -17,6 +38,38 @@ def live_group_pids(group):
     return found
 
 
+def reclaim_orphan_owner_processes():
+    """Terminate leftover processes tagged with a dead NAV_CAR_OWNER_PID."""
+    my_uid = os.getuid()
+    orphan_groups = set()
+    for env_path in Path('/proc').glob('[0-9]*/environ'):
+        try:
+            if env_path.stat().st_uid != my_uid:
+                continue
+            pid = int(env_path.parent.name)
+            for item in env_path.read_bytes().split(b'\x00'):
+                if item.startswith(b'NAV_CAR_OWNER_PID='):
+                    owner = int(item.split(b'=', 1)[1])
+                    if not Path(f'/proc/{owner}').exists():
+                        pgid = os.getpgid(pid)
+                        if pgid > 1:
+                            orphan_groups.add(pgid)
+                    break
+        except (OSError, ValueError):
+            continue
+    for pgid in orphan_groups:
+        for sig, timeout in ((signal.SIGTERM, 2.0), (signal.SIGKILL, 1.0)):
+            if not live_group_pids(pgid):
+                break
+            try:
+                os.killpg(pgid, sig)
+            except ProcessLookupError:
+                break
+            deadline = time.monotonic() + timeout
+            while live_group_pids(pgid) and time.monotonic() < deadline:
+                time.sleep(0.05)
+
+
 def _apply_nice(nice):
     try:
         os.nice(nice)
@@ -24,15 +77,22 @@ def _apply_nice(nice):
         pass
 
 
+def _preexec(nice=None, pdeathsig=False):
+    if pdeathsig:
+        _set_pdeathsig(signal.SIGTERM)
+    if nice is not None:
+        _apply_nice(nice)
+
+
 class ProcessGroup:
-    def __init__(self, command, root, log_path, environment, stop_through_stdin=False, nice=None):
+    def __init__(self, command, root, log_path, environment, stop_through_stdin=False, nice=None, pdeathsig=False):
         self.log = log_path.open('w')
         try:
             self.process = subprocess.Popen(
                 command, cwd=root, env=environment,
                 stdin=subprocess.PIPE if stop_through_stdin else None,
                 stdout=self.log, stderr=subprocess.STDOUT, start_new_session=True,
-                preexec_fn=(lambda: _apply_nice(nice)) if nice is not None else None)
+                preexec_fn=(lambda: _preexec(nice=nice, pdeathsig=pdeathsig)) if (nice is not None or pdeathsig) else None)
         except Exception:
             self.log.close()
             raise

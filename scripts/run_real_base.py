@@ -44,12 +44,14 @@ def main():
 
     signal.signal(signal.SIGINT, stop)
     signal.signal(signal.SIGTERM, stop)
+    if hasattr(signal, 'SIGHUP'):
+        signal.signal(signal.SIGHUP, stop)
 
     components = [
         ('real_base', ProcessGroup(['ros2', 'run', 'nav_car_control', 'real_base', *ros_params(base_params)],
-                                   root, log_dir / 'real_base.log', environment)),
+                                   root, log_dir / 'real_base.log', environment, pdeathsig=True)),
         ('xbox_gamepad', ProcessGroup(['ros2', 'run', 'nav_car_control', 'xbox_gamepad', *ros_params(gamepad_params)],
-                                      root, log_dir / 'xbox_gamepad.log', environment)),
+                                      root, log_dir / 'xbox_gamepad.log', environment, pdeathsig=True)),
     ]
     try:
         while not stopping:

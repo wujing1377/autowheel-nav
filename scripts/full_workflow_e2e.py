@@ -477,8 +477,8 @@ def main():
             pass
         if dash.poll() is None:
             try:
-                os.killpg(os.getpgid(dash.pid), signal.SIGTERM)
-                dash.wait(timeout=15)
+                os.kill(dash.pid, signal.SIGTERM)
+                dash.wait(timeout=30)
             except Exception:
                 try:
                     os.killpg(os.getpgid(dash.pid), signal.SIGKILL)

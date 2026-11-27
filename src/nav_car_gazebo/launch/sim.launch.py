@@ -11,6 +11,7 @@ from launch.actions import (
     IncludeLaunchDescription,
     RegisterEventHandler,
     SetEnvironmentVariable,
+    Shutdown,
     TimerAction,
 )
 from launch.conditions import IfCondition
@@ -141,5 +142,9 @@ def generate_launch_description():
             on_exit=lambda event, context: [TimerAction(period=2.0, actions=[gui])]
             if event.returncode == 0 else [],
         )),
+        *[RegisterEventHandler(OnProcessExit(
+            target_action=action,
+            on_exit=[Shutdown(reason='Simulation core process exited')],
+        )) for action in (state_publisher, bridge, mixer)],
         TimerAction(period=3.0, actions=[spawn]),
     ])

@@ -6,11 +6,25 @@ import signal
 import socket
 import time
 
-from process_groups import ProcessGroup
+from ament_index_python.packages import PackageNotFoundError, get_package_prefix
+from process_groups import ProcessGroup, reclaim_orphan_owner_processes
+
+
+def _rosbridge_command(port, hardware):
+    args = ['--port', str(port), '--address', '0.0.0.0',
+            *(['--ros-args', '-p', 'use_sim_time:=true'] if not hardware else [])]
+    try:
+        binary = Path(get_package_prefix('rosbridge_server')) / 'lib/rosbridge_server/rosbridge_websocket'
+        if binary.is_file():
+            return [str(binary), *args]
+    except PackageNotFoundError:
+        pass
+    return ['ros2', 'run', 'rosbridge_server', 'rosbridge_websocket', *args]
 
 
 def _reclaim_stale_ports(ports):
     """Terminate leftover rosbridge/web_server processes on our target ports if no live dashboard owns them."""
+    reclaim_orphan_owner_processes()
     my_pid = os.getpid()
     live_dashboards = set()
     candidates = []
@@ -41,6 +55,18 @@ def _reclaim_stale_ports(ports):
                 raise RuntimeError(f'port {port} is already in use by another active service')
 
 
+def _wait_port_listening(port, component, name, timeout=15.0):
+    deadline = time.monotonic() + timeout
+    while time.monotonic() < deadline:
+        if component.process.poll() is not None:
+            raise RuntimeError(f'{name} dashboard component exited')
+        with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as sock:
+            if sock.connect_ex(('127.0.0.1', port)) == 0:
+                return
+        time.sleep(0.1)
+    raise RuntimeError(f'{name} failed to bind port {port} within {timeout:.0f}s')
+
+
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument('--port', type=int, default=8080)
@@ -55,6 +81,7 @@ def main():
     output.mkdir(parents=True, exist_ok=False)
     environment = dict(os.environ)
     environment['ROS_LOG_DIR'] = str(output / 'ros')
+    environment['NAV_CAR_OWNER_PID'] = str(os.getpid())
     components = []
     stopping = False
 
@@ -64,6 +91,8 @@ def main():
 
     signal.signal(signal.SIGINT, stop)
     signal.signal(signal.SIGTERM, stop)
+    if hasattr(signal, 'SIGHUP'):
+        signal.signal(signal.SIGHUP, stop)
     try:
         web_cmd = ['python3', str(root / 'scripts/web_server.py'), '--workflow',
                    '--bind', '0.0.0.0', '--port', str(args.port)]
@@ -72,13 +101,13 @@ def main():
         else:
             web_cmd.extend(['--simulation-port', str(args.port), '--simulation-bridge', str(args.rosbridge_port)])
         commands = [
-            ('rosbridge', ['ros2', 'run', 'rosbridge_server', 'rosbridge_websocket',
-                           '--port', str(args.rosbridge_port), '--address', '0.0.0.0',
-                           *(['--ros-args', '-p', 'use_sim_time:=true'] if not args.hardware else [])]),
-            ('http', web_cmd),
+            ('rosbridge', _rosbridge_command(args.rosbridge_port, args.hardware), args.rosbridge_port),
+            ('http', web_cmd, args.port),
         ]
-        for name, command in commands:
-            components.append((name, ProcessGroup(command, root, output / (name + '.log'), environment)))
+        for name, command, port in commands:
+            comp = ProcessGroup(command, root, output / (name + '.log'), environment, pdeathsig=True)
+            components.append((name, comp))
+            _wait_port_listening(port, comp, name)
         mode_label = 'hardware' if args.hardware else 'simulation'
         print(f'Wheelchair workbench ({mode_label}): http://localhost:{args.port}/', flush=True)
         print('Logs: ' + str(output), flush=True)

@@ -464,6 +464,8 @@ def main():
         raise KeyboardInterrupt
     signal.signal(signal.SIGINT, stop_server)
     signal.signal(signal.SIGTERM, stop_server)
+    if hasattr(signal, 'SIGHUP'):
+        signal.signal(signal.SIGHUP, stop_server)
     print(f'Nav Car dashboard: http://{args.bind}:{args.port}', flush=True)
     try:
         server.serve_forever()

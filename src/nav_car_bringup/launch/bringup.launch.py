@@ -3,8 +3,9 @@ import os
 
 from ament_index_python.packages import get_package_share_directory
 from launch import LaunchDescription
-from launch.actions import DeclareLaunchArgument, GroupAction, IncludeLaunchDescription
+from launch.actions import DeclareLaunchArgument, GroupAction, IncludeLaunchDescription, RegisterEventHandler, Shutdown
 from launch.conditions import IfCondition
+from launch.event_handlers import OnProcessExit
 from launch.launch_description_sources import PythonLaunchDescriptionSource
 from launch.substitutions import LaunchConfiguration, PythonExpression
 from launch_ros.actions import Node
@@ -267,4 +268,8 @@ def generate_launch_description():
         nav,
         nav_initializer,
         rviz,
+        *[RegisterEventHandler(OnProcessExit(
+            target_action=action,
+            on_exit=[Shutdown(reason='Core localization/perception node exited')],
+        )) for action in (ekf, pointcloud_filter, ndt)],
     ])
