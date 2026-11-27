@@ -460,7 +460,12 @@ def main():
                  'hardware': [args.hardware_port, args.hardware_bridge]}
         DashboardHandler.workflow = Workflow(cache, hardware=args.hardware, links=links)
     import signal
+    shutting_down = False
     def stop_server(signum, frame):
+        nonlocal shutting_down
+        if shutting_down:
+            return
+        shutting_down = True
         raise KeyboardInterrupt
     signal.signal(signal.SIGINT, stop_server)
     signal.signal(signal.SIGTERM, stop_server)
@@ -472,6 +477,11 @@ def main():
     except KeyboardInterrupt:
         pass
     finally:
+        shutting_down = True
+        for sig_name in ('SIGINT', 'SIGTERM', 'SIGHUP'):
+            sig = getattr(signal, sig_name, None)
+            if sig is not None:
+                signal.signal(sig, signal.SIG_IGN)
         server.server_close()
         try:
             if DashboardHandler.workflow:

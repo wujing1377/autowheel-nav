@@ -1167,7 +1167,7 @@ class Workflow:
             self.disable_lidars()
         for name, process in reversed(list(self.world_processes.items())):
             try:
-                process.stop(grace=15.0)
+                process.stop(grace=8.0)
                 del self.world_processes[name]
             except Exception as error:
                 failure = error

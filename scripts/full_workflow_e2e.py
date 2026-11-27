@@ -423,11 +423,13 @@ def main():
         mapping_loop = [
             (0.0, 5.5, 1.57),
             (0.0, 11.5, 1.57),
+            (-3.5, 13.0, 2.20),
             (-4.0, 17.0, 1.57),
             (-3.5, 21.5, 0.78),
             (0.0, 23.0, 0.0),
             (3.5, 21.5, -0.78),
             (4.0, 17.0, -1.57),
+            (3.5, 13.0, -2.50),
             (0.0, 11.5, 3.14),
         ]
         for gx, gy, gyaw in mapping_loop:
@@ -500,7 +502,7 @@ def main():
         if dash.poll() is None:
             try:
                 os.kill(dash.pid, signal.SIGTERM)
-                dash.wait(timeout=30)
+                dash.wait(timeout=60)
             except Exception:
                 try:
                     os.killpg(os.getpgid(dash.pid), signal.SIGKILL)
