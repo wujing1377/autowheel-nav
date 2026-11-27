@@ -1,9 +1,14 @@
 import bisect
 import json
 import math
+import os
+import signal
 import subprocess
 import threading
+import time
 from collections import deque
+
+from process_groups import _set_pdeathsig, live_group_pids
 
 
 def wrap(angle):
@@ -25,7 +30,12 @@ class SimulationReference:
         self.lock = threading.Lock()
         self.process = subprocess.Popen(
             ['gz', 'topic', '-e', '-t', '/world/campus/dynamic_pose/info', '--json-output'],
-            stdout=subprocess.PIPE, text=True)
+            stdout=subprocess.PIPE,
+            text=True,
+            start_new_session=True,
+            preexec_fn=_set_pdeathsig,
+        )
+        self.group = self.process.pid
         self.thread = threading.Thread(target=self.read, daemon=True)
         self.thread.start()
 
@@ -70,6 +80,23 @@ class SimulationReference:
                 wrap(before[3] + ratio * wrap(after[3] - before[3])))
 
     def close(self):
-        self.process.terminate()
-        self.process.wait(timeout=3)
+        for sig, timeout in ((signal.SIGTERM, 2.0), (signal.SIGKILL, 2.0)):
+            if not live_group_pids(self.group):
+                break
+            try:
+                os.killpg(self.group, sig)
+            except ProcessLookupError:
+                break
+            deadline = time.monotonic() + timeout
+            while live_group_pids(self.group) and time.monotonic() < deadline:
+                time.sleep(0.05)
+        try:
+            self.process.wait(timeout=3)
+        except subprocess.TimeoutExpired:
+            pass
+        if self.process.stdout is not None:
+            try:
+                self.process.stdout.close()
+            except OSError:
+                pass
         self.thread.join(timeout=3)

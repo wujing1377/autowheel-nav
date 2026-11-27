@@ -94,7 +94,7 @@ controller_server:
       stateful: True
       plugin: "nav2_controller::StoppedGoalChecker"
       xy_goal_tolerance: 0.25
-      yaw_goal_tolerance: 0.10
+      yaw_goal_tolerance: 0.25
       trans_stopped_velocity: 0.07
       rot_stopped_velocity: 0.14
     # Diff-drive MPPI local trajectory controller.
