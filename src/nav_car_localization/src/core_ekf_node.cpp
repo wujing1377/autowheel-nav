@@ -236,8 +236,10 @@ private:
     const double y = get_parameter("gnss.map_y").as_double() - s * east + c * north -
       std::sin(heading) * antenna_x - std::cos(heading) * antenna_y;
     const bool known = msg.position_covariance_type != sensor_msgs::msg::NavSatFix::COVARIANCE_TYPE_UNKNOWN;
-    const double east_variance = known && msg.position_covariance[0] > 0.0 ? msg.position_covariance[0] : gnss_variance_;
-    const double north_variance = known && msg.position_covariance[4] > 0.0 ? msg.position_covariance[4] : gnss_variance_;
+    const double east_variance = known && msg.position_covariance[0] > 0.0 ?
+      std::max(gnss_variance_, msg.position_covariance[0]) : gnss_variance_;
+    const double north_variance = known && msg.position_covariance[4] > 0.0 ?
+      std::max(gnss_variance_, msg.position_covariance[4]) : gnss_variance_;
     enqueue(1, msg.header.stamp, {0, 1}, {x, y},
       {c * c * east_variance + s * s * north_variance,
        s * s * east_variance + c * c * north_variance}, pose_smoothing_);

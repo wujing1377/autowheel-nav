@@ -71,6 +71,7 @@ public:
     core_tp_threshold_ = declare_parameter<double>("score_estimation.converged_param_transform_probability", 3.0);
     core_nvtl_threshold_ = declare_parameter<double>("score_estimation.converged_param_nearest_voxel_transformation_likelihood", 2.3);
     source_voxel_size_ = declare_parameter<double>("source_voxel_size", 0.20);
+    max_source_points_ = declare_parameter<int>("max_source_points", 0);
     declare_parameter<int>("ndt_threads", 4);
     target_radius_ = declare_parameter<double>("target_radius", 40.0);
     target_update_distance_ = declare_parameter<double>("target_update_distance", 2.0);
@@ -354,7 +355,17 @@ private:
       voxel.setLeafSize(source_voxel_size_, source_voxel_size_, source_voxel_size_);
       voxel.setInputCloud(out);
       voxel.filter(*filtered);
-      return filtered;
+      out = filtered;
+    }
+    if (max_source_points_ > 0 && static_cast<int>(out->size()) > max_source_points_) {
+      Cloud::Ptr capped(new Cloud);
+      capped->reserve(static_cast<size_t>(max_source_points_));
+      const double step = static_cast<double>(out->size()) / static_cast<double>(max_source_points_);
+      for (int i = 0; i < max_source_points_; ++i) {
+        const size_t idx = std::min(out->size() - 1, static_cast<size_t>(i * step));
+        capped->push_back(out->points[idx]);
+      }
+      return capped;
     }
     return out;
   }
@@ -747,6 +758,8 @@ private:
       std::abs(direct_tf(2, 3)) < 0.30 &&
       std::hypot(direct_x - rough_x, direct_y - rough_y) < 1.0 &&
       std::abs(direct_dyaw) < 0.35;
+    const double sigma_xy = std::sqrt(std::max(initial_covariance_[0], initial_covariance_[7]));
+    const double max_search_radius = std::clamp(std::max(3.5, 3.0 * sigma_xy), 3.5, 15.0);
     if (direct_ok) {
       if (generation != initial_generation_) { return; }
       AlignmentCandidate seed_candidate;
@@ -762,6 +775,7 @@ private:
       best_prob = direct_prob;
       best_aligned = std::move(direct_aligned);
     } else {
+      publish_initial_progress("searching", 0, candidates, -1);
       const auto progress = [&](const nav_car_ndt::CoreNdt::Result & result, size_t count) {
         if (generation != initial_generation_) { return false; }
         AlignmentCandidate candidate;
@@ -774,7 +788,7 @@ private:
           result.iterations > 0 && result.iterations < core_max_iterations_ &&
           core_score_valid(result.probability, result.likelihood) &&
           std::abs(result.transform(2, 3)) < 0.30 &&
-          std::hypot(candidate.x - rough_x, candidate.y - rough_y) < 3.0;
+          std::hypot(candidate.x - rough_x, candidate.y - rough_y) < max_search_radius;
         candidates.push_back(candidate);
         if (candidate.valid && candidate.score > best_score) {
           best_score = candidate.score;
@@ -880,7 +894,7 @@ private:
     for (const auto & p : candidates) {
       if (!std::isfinite(p.x) || !std::isfinite(p.y) || !std::isfinite(p.yaw)) { continue; }
       if (comma) { json << ','; }
-      json << '[' << p.x << ',' << p.y << ',' << p.yaw << ']';
+      json << '[' << p.x << ',' << p.y << ',' << p.yaw << ',' << (p.valid ? 1 : 0) << ']';
       comma = true;
     }
     json << "],\"best\":";
@@ -1737,6 +1751,7 @@ private:
   double map_voxel_{0.15};
   double resolution_{0.75};
   double source_voxel_size_{0.20};
+  int max_source_points_{0};
   double last_scan_dt_{0.0};
   double last_measurement_age_ms_{0.0};
   double target_time_ms_{0.0};

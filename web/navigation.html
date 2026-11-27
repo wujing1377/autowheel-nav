@@ -99,15 +99,16 @@
           <span>X<b id="pose-x">—</b></span>
           <span>Y<b id="pose-y">—</b></span>
           <span>θ<b id="pose-yaw">—</b></span>
+          <span id="pose-preview-tag" class="preview-badge" hidden>预览</span>
         </div>
       </div>
 
       <div class="nav-toolbelt glass" role="toolbar" aria-label="地图工具">
         <button type="button" class="tool-btn active" id="mode-view">浏览</button>
         <button type="button" class="tool-btn" id="mode-initial" hidden>初始位姿</button>
-        <button type="button" class="tool-btn" id="mode-gnss" hidden>GNSS 定位</button>
-        <button type="button" class="tool-btn" id="mode-goal">单点导航</button>
-        <button type="button" class="tool-btn" id="mode-waypoints">多点巡航</button>
+        <div class="tool-sep" id="tool-sep-loc" hidden></div>
+        <button type="button" class="tool-btn" id="mode-goal">单点</button>
+        <button type="button" class="tool-btn" id="mode-waypoints">多点</button>
       </div>
 
       <div class="vp-bottom-right">
@@ -128,6 +129,26 @@
       <div class="insp-body">
         <!-- TAB 1: NAV & MAPPING CONTROL -->
         <section id="pane-nav" class="insp-pane">
+          <div id="loc-card" class="loc-card" hidden>
+            <div class="loc-head">
+              <div class="loc-title-group">
+                <span class="sec-title">定位</span>
+                <span id="loc-badge" class="loc-badge warn">等待位姿</span>
+              </div>
+              <button type="button" id="loc-toggle" class="loc-toggle" hidden>重定位</button>
+            </div>
+            <div id="loc-body" class="loc-body">
+              <div id="loc-progress-wrap" class="loc-progress" hidden>
+                <div id="loc-progress-fill" class="loc-progress-fill"></div>
+              </div>
+              <div class="loc-actions">
+                <button type="button" id="btn-drag-init" class="btn-secondary loc-btn">拖拽设位姿</button>
+                <button type="button" id="btn-gnss-init" class="btn-secondary loc-btn" hidden>GNSS 定位</button>
+              </div>
+              <div id="loc-hint" class="loc-hint" hidden></div>
+            </div>
+          </div>
+
           <div>
             <div class="sec-head"><span class="sec-title">控制权</span></div>
             <div class="auth-switch">
@@ -170,7 +191,7 @@
             <div class="nav-stat-list">
               <div class="nav-stat-row"><span>状态</span><strong id="nav-status">待命</strong></div>
               <div class="nav-stat-row"><span>近障</span><strong id="collision-status" class="ok">安全</strong></div>
-              <div class="nav-stat-row"><span>定位</span><strong id="tracking">—</strong></div>
+              <div id="row-tracking" class="nav-stat-row"><span>定位</span><strong id="tracking">—</strong></div>
               <div id="row-keyframes" class="nav-stat-row"><span>关键帧</span><strong id="keyframes" class="mono">—</strong></div>
             </div>
           </div>

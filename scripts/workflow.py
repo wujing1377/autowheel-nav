@@ -106,6 +106,7 @@ class Workflow:
         self.nav_inflation_radius = 0.50
         self.nav_min_obstacle_height = 0.08
         self.fix = None
+        self.fix_history = deque(maxlen=25)
         self.imu = None
         self.imu_heading_origin = None
         self.last_pose = None
@@ -261,7 +262,12 @@ class Workflow:
 
     def on_fix(self, message):
         with self.lock:
-            self.fix = (message, self.ros_now())
+            now_ros = self.ros_now()
+            self.fix = (message, now_ros)
+            if message.status.status >= 0 and all(map(math.isfinite, (message.latitude, message.longitude))):
+                cov_known = message.position_covariance_type != NavSatFix.COVARIANCE_TYPE_UNKNOWN
+                cov_xy = max(float(message.position_covariance[0]), float(message.position_covariance[4])) if cov_known else 0.0
+                self.fix_history.append((now_ros, message.latitude, message.longitude, cov_xy))
             client = self.clients['gnss_reference']
             if (self.geo_alignment is None or self.map_reference or self.gnss_reference_request
                     or self.fused_pose is None or self.ndt_health != 'healthy'
@@ -269,7 +275,13 @@ class Workflow:
                     or not self.fresh(self.imu_received, 3.0) or self.fix_position() is None
                     or not client.service_is_ready()):
                 return
-            reference = self.geo_alignment.align(message, self.yaw(self.imu.orientation), self.fused_pose)
+            avg_lat, avg_lon = self.fix_position()
+            averaged = NavSatFix()
+            averaged.status = message.status
+            averaged.latitude = avg_lat
+            averaged.longitude = avg_lon
+            averaged.altitude = message.altitude
+            reference = self.geo_alignment.align(averaged, self.yaw(self.imu.orientation), self.fused_pose)
             request = SetParametersAtomically.Request(parameters=[
                 Parameter(name, value=value).to_parameter_msg()
                 for name, value in self.gnss_parameters(reference).items()])
@@ -417,12 +429,26 @@ class Workflow:
     def yaw(q):
         return math.atan2(2 * (q.w * q.z + q.x * q.y), 1 - 2 * (q.y * q.y + q.z * q.z))
 
-    def fix_position(self):
+    def fix_position(self, window=2.5):
+        now_ros = self.ros_now()
+        recent = [item for item in self.fix_history if -0.5 <= now_ros - item[0] <= window]
+        if recent:
+            lat = sum(item[1] for item in recent) / len(recent)
+            lon = sum(item[2] for item in recent) / len(recent)
+            return lat, lon
         if self.fix and self.fresh(self.fix[1], 3.0):
             msg = self.fix[0]
             if msg.status.status >= 0 and all(map(math.isfinite, (msg.latitude, msg.longitude))):
                 return msg.latitude, msg.longitude
         return None
+
+    def fix_sigma_xy(self, default_sigma=3.5):
+        now_ros = self.ros_now()
+        covs = [item[3] for item in self.fix_history if -0.5 <= now_ros - item[0] <= 2.5 and item[3] > 0.0]
+        if covs:
+            reported = math.sqrt(max(covs))
+            return max(default_sigma, min(6.0, reported))
+        return default_sigma
 
     @staticmethod
     def local_xy(reference, fix):
@@ -465,6 +491,7 @@ class Workflow:
         x = ant_x - math.cos(yaw) * ax + math.sin(yaw) * ay
         y = ant_y - math.sin(yaw) * ax - math.cos(yaw) * ay
         return {'status': 'ready', 'x': x, 'y': y, 'yaw': yaw,
+                'sigma_xy': round(self.fix_sigma_xy(3.5), 2),
                 'antenna_x': ax, 'antenna_y': ay}
 
     def base_link_ready(self):
@@ -1219,6 +1246,7 @@ class Workflow:
             self.imu_firmware = None
             self.sim_time = 0.0
             self.fix = self.imu = None
+            self.fix_history.clear()
             self.imu_heading_origin = None
             self.base_connected = False
             self.base_received = None
@@ -1431,13 +1459,11 @@ class Workflow:
         if module == 'mapping':
             launch_settings.extend(f'{key}:={settings[key]}' for key in ('grid_min_obstacle_height', 'grid_max_obstacle_height'))
         launch_settings.append('pointcloud_input:=/lidar_16/points')
-        if self.hardware:
-            ports = self.active_session_ports or (self.hardware_link or {}).get('sensor_ports', {})
-            launch_settings.append(f"ekf_gnss:={str('gnss' in ports).lower()}")
-        else:
-            launch_settings.append(f"ekf_gnss:={str(self.sim_sensors.get('gnss', True)).lower()}")
+        # Autoware alignment: non-RTK single-point GNSS is used for geo_reference & initial pose seed,
+        # not fused into EKF continuous tracking (prevents multi-meter multipath drift during NDT tracking).
+        launch_settings.append('ekf_gnss:=false')
         if hand_push:
-            launch_settings.extend([f'ekf_gnss:={str(geo_alignment is not None).lower()}', 'ekf_open_loop:=false'])
+            launch_settings.append('ekf_open_loop:=false')
         self.start_process(['ros2', 'launch', 'nav_car_bringup', 'bringup.launch.py',
             'mode:=' + ('localization' if module == 'navigation' else module),
             'use_nav:=' + str(use_nav).lower(), 'use_rviz:=false', 'start_sim:=false',

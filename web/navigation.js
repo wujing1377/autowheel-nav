@@ -25,6 +25,7 @@ let dragPose = null;
 let initialArrow = null;
 let initProgress = null;
 let autoGnssSentSession = '';
+let locExpanded = false;
 let rosConnected = false;
 let lastGoal = null;
 let globalPlan = [];
@@ -211,7 +212,7 @@ async function fetchCostmapLayer() {
   } catch (_err) {}
 }
 
-function publishInitialPose(wx, wy, wyaw, sigmaXy = 0.5, sigmaYaw = 0.26, label = '初始位姿已发送') {
+function publishInitialPose(wx, wy, wyaw, sigmaXy = 1.5, sigmaYaw = 0.26, label = '') {
   if (!initialPosePub || !rosConnected) return false;
   const cov = new Array(36).fill(0);
   cov[0] = sigmaXy * sigmaXy;
@@ -221,13 +222,12 @@ function publishInitialPose(wx, wy, wyaw, sigmaXy = 0.5, sigmaYaw = 0.26, label 
     header: { frame_id: 'map', stamp: ZERO_STAMP },
     pose: { pose: { position: { x: wx, y: wy, z: 0 }, orientation: quatOf(wyaw) }, covariance: cov },
   });
-  initialArrow = [wx, wy, wyaw];
-  initProgress = { phase: 'searching', count: 0, total: 200 };
+  initialArrow = [wx, wy, wyaw, sigmaXy];
+  initProgress = { phase: 'searching', count: 0, total: 200, candidates: [], best: null };
   center = [wx, wy];
   centeredOnce = true;
   if (currentSession) autoGnssSentSession = currentSession;
-  navStatusText = label;
-  byId('nav-status').textContent = navStatusText;
+  if (label) showMessage(label);
   return true;
 }
 
@@ -240,15 +240,19 @@ function maybeAutoGnss(s) {
   }
   const seed = s.gnss_seed;
   if (seed?.status === 'ready' && Number.isFinite(seed.x) && Number.isFinite(seed.y) && Number.isFinite(seed.yaw)) {
-    publishInitialPose(seed.x, seed.y, seed.yaw, 2.0, 0.35, '已自动发送 GNSS 初始位姿');
+    publishInitialPose(seed.x, seed.y, seed.yaw, seed.sigma_xy || 3.5, 0.35);
   }
 }
 
 function setTool(next) {
+  if ((next === 'goal' || next === 'waypoints') && state?.module === 'navigation' && state?.ndt_health !== 'healthy') {
+    next = 'view';
+  }
   tool = next;
   for (const name of ['view', 'initial', 'goal', 'waypoints']) {
     byId('mode-' + name).classList.toggle('active', tool === name);
   }
+  byId('btn-drag-init')?.classList.toggle('active', tool === 'initial');
   canvas.style.cursor = tool === 'view' ? 'grab' : 'crosshair';
   byId('waypoint-actions').hidden = tool !== 'waypoints' && !waypoints.length;
 }
@@ -284,14 +288,27 @@ function update(next) {
     centeredOnMap = false;
     initialArrow = null;
     initProgress = null;
+    locExpanded = false;
   }
-  if (state.ndt_health === 'healthy') {
+  const healthy = state.ndt_health === 'healthy';
+  if (healthy) {
     initialArrow = null;
     initProgress = null;
   }
   byId('session-title').textContent = mapping ? '点云建图' : '自主导航';
   byId('mode-initial').hidden = mapping;
+  const toolSep = byId('tool-sep-loc');
+  if (toolSep) toolSep.hidden = mapping;
+  const navModesBlocked = !mapping && !healthy;
+  for (const id of ['mode-goal', 'mode-waypoints']) {
+    const el = byId(id);
+    if (el) {
+      el.disabled = navModesBlocked;
+      el.title = navModesBlocked ? '请先完成定位' : '';
+    }
+  }
   if (mapping && tool === 'initial') setTool('view');
+  if (navModesBlocked && (tool === 'goal' || tool === 'waypoints')) setTool('view');
   byId('mapping-panel').hidden = !mapping;
 
   const mapTag = byId('map-tag');
@@ -319,22 +336,84 @@ function update(next) {
   byId('pose-x').textContent = pose ? pose[0].toFixed(2) : '—';
   byId('pose-y').textContent = pose ? pose[1].toFixed(2) : '—';
   byId('pose-yaw').textContent = pose ? `${(pose[2] * 180 / Math.PI) >= 0 ? '+' : ''}${(pose[2] * 180 / Math.PI).toFixed(1)}°` : '—';
+  const previewTag = byId('pose-preview-tag');
+  if (previewTag) previewTag.hidden = !(displayPose && !healthy);
   byId('keyframes').textContent = state.keyframes ?? '—';
   const rowKf = byId('row-keyframes');
   if (rowKf) rowKf.hidden = !mapping;
+  const rowTrack = byId('row-tracking');
+  if (rowTrack) rowTrack.hidden = !mapping;
   const active = state.active_sensors || [];
   const chipLeft = byId('chip-scan-left');
   if (chipLeft) chipLeft.hidden = !active.includes('n10');
   const chipRight = byId('chip-scan-right');
   if (chipRight) chipRight.hidden = !active.includes('n10_right');
-  const gnssBtn = byId('mode-gnss');
-  if (gnssBtn) {
-    const showGnss = !mapping && active.includes('gnss');
-    gnssBtn.hidden = !showGnss;
-    const seed = state.gnss_seed;
-    const gnssReady = showGnss && seed?.status === 'ready' && Number.isFinite(seed.yaw);
-    gnssBtn.disabled = !gnssReady;
-    gnssBtn.title = gnssReady ? '使用 GNSS + 磁力计/IMU 航向放置初始位姿' : (seed?.message || '等待 GNSS / IMU 航向');
+
+  // Dedicated Localization Card (navigation mode only)
+  const locCard = byId('loc-card');
+  if (locCard) {
+    locCard.hidden = mapping;
+    if (!mapping) {
+      locCard.classList.toggle('needs-loc', !healthy);
+      const badge = byId('loc-badge');
+      const toggleBtn = byId('loc-toggle');
+      const body = byId('loc-body');
+      const progWrap = byId('loc-progress-wrap');
+      const progFill = byId('loc-progress-fill');
+      const gnssBtn = byId('btn-gnss-init');
+      const hintEl = byId('loc-hint');
+      const searching = (state.ndt_health === 'initializing' || state.ndt_health === 'relocalizing');
+
+      if (healthy) {
+        badge.textContent = '正常';
+        badge.className = 'loc-badge ok';
+      } else if (searching && initProgress?.phase === 'failed') {
+        badge.textContent = '未对齐';
+        badge.className = 'loc-badge err';
+      } else if (searching && initProgress?.phase === 'verifying') {
+        badge.textContent = '验证中';
+        badge.className = 'loc-badge cyan';
+      } else if (searching && initProgress?.total > 0) {
+        badge.textContent = `搜索 ${initProgress.count || 0}/${initProgress.total}`;
+        badge.className = 'loc-badge warn';
+      } else {
+        badge.textContent = healthLabels[state.ndt_health] || state.ndt_health || '等待位姿';
+        badge.className = state.ndt_health === 'lost' ? 'loc-badge err' : 'loc-badge warn';
+      }
+
+      toggleBtn.hidden = !healthy;
+      toggleBtn.textContent = locExpanded ? '收起' : '重定位';
+      body.hidden = healthy && !locExpanded;
+
+      const showProg = searching && initProgress?.phase === 'searching' && initProgress?.total > 0;
+      progWrap.hidden = !showProg;
+      if (showProg) {
+        const pct = Math.min(100, Math.round(((initProgress.count || 0) / initProgress.total) * 100));
+        progFill.style.width = `${pct}%`;
+      }
+
+      const showGnss = active.includes('gnss');
+      gnssBtn.hidden = !showGnss;
+      const seed = state.gnss_seed;
+      const gnssReady = showGnss && seed?.status === 'ready' && Number.isFinite(seed.yaw);
+      gnssBtn.disabled = !gnssReady;
+
+      let hint = '';
+      let hintErr = false;
+      if (!healthy && searching && initProgress?.phase === 'failed') {
+        hint = '未对齐：请参考实时点云偏差重新拖拽初始位姿';
+        hintErr = true;
+      } else if (!healthy && searching) {
+        hint = '可随时重新拖拽或点击 GNSS 立即打断重搜';
+      } else if (showGnss && !gnssReady && seed?.message) {
+        hint = seed.message;
+      } else if (!healthy && state.ndt_health === 'waiting') {
+        hint = '在地图上拖拽车体位置与朝向完成定位';
+      }
+      hintEl.hidden = !hint;
+      hintEl.textContent = hint;
+      hintEl.className = 'loc-hint' + (hintErr ? ' err' : '');
+    }
   }
   maybeAutoGnss(state);
 
@@ -366,17 +445,6 @@ function update(next) {
 
   if (state.error) showMessage(state.error, true);
   else if (state.busy) showMessage('处理中…');
-  else if (!mapping && state.ndt_health === 'initializing') {
-    if (initProgress?.phase === 'failed') {
-      showMessage('初始位姿未对齐：请参考实时点云偏差重新拖拽「初始位姿」或点「GNSS 定位」', true);
-    } else if (initProgress?.phase === 'verifying') {
-      showMessage('NDT 初步对齐，正在连续验证…（可随时重放初始位姿）');
-    } else if (initProgress?.phase === 'searching' && initProgress.count > 0) {
-      showMessage(`NDT 初始化搜索中 (${initProgress.count}/${initProgress.total})… 可随时拖拽新箭头打断`);
-    } else {
-      showMessage('NDT 初始化对齐中… 可随时拖拽新箭头打断');
-    }
-  } else if (!mapping && state.ndt_health === 'waiting') showMessage('等待初始位姿：请点击「初始位姿」拖拽朝向，或点击「GNSS 定位」');
   else if (state.saved && mapping) showMessage(`已保存：${state.saved_map}`);
   else showMessage('');
 }
@@ -471,6 +539,57 @@ function drawArrowPose(x, y, px, py, yaw, color, label = '') {
     ctx.font = '600 11px "Inter", system-ui';
     ctx.fillText(label, x(px) + 10, y(py) - 10);
     ctx.restore();
+  }
+}
+
+function drawParticleArrow(x, y, px, py, yaw, color, len = 14, width = 1.4) {
+  ctx.save();
+  ctx.translate(x(px), y(py));
+  ctx.rotate(-yaw);
+  ctx.strokeStyle = color;
+  ctx.lineWidth = width;
+  ctx.beginPath();
+  ctx.moveTo(0, 0);
+  ctx.lineTo(len, 0);
+  ctx.lineTo(len - 4.5, -3);
+  ctx.moveTo(len, 0);
+  ctx.lineTo(len - 4.5, 3);
+  ctx.stroke();
+  ctx.restore();
+}
+
+function drawInitParticles(x, y) {
+  if (state?.ndt_health === 'healthy') return;
+  if (initialArrow) {
+    const [ix, iy, iyaw, isigma] = initialArrow;
+    const radiusPx = Math.max(8, (isigma || 1.5) * 2.0 * ppm);
+    ctx.save();
+    ctx.strokeStyle = 'rgba(245, 158, 11, 0.55)';
+    ctx.fillStyle = 'rgba(245, 158, 11, 0.04)';
+    ctx.lineWidth = 1.3;
+    ctx.setLineDash([6, 5]);
+    ctx.beginPath();
+    ctx.arc(x(ix), y(iy), radiusPx, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.stroke();
+    ctx.restore();
+  }
+  const cands = initProgress?.candidates;
+  if (Array.isArray(cands) && cands.length) {
+    for (const c of cands) {
+      if (c.length < 3) continue;
+      const valid = c.length >= 4 ? Boolean(c[3]) : false;
+      drawParticleArrow(x, y, c[0], c[1], c[2],
+        valid ? 'rgba(56, 189, 248, 0.78)' : 'rgba(248, 113, 113, 0.34)',
+        valid ? 15 : 11, valid ? 1.6 : 1.1);
+    }
+  }
+  const best = initProgress?.best;
+  if (Array.isArray(best) && best.length >= 3) {
+    drawArrowPose(x, y, best[0], best[1], best[2], '#34D399', '最优');
+  }
+  if (initialArrow) {
+    drawArrowPose(x, y, initialArrow[0], initialArrow[1], initialArrow[2], '#F59E0B', '初始');
   }
 }
 
@@ -585,9 +704,7 @@ function draw(now) {
       drawArrowPose(x, y, wx, wy, wyaw, '#EC4899', `#${i + 1}`);
     }
     if (lastGoal) drawArrowPose(x, y, lastGoal[0], lastGoal[1], lastGoal[2], '#EC4899');
-    if (initialArrow && state?.ndt_health !== 'healthy') {
-      drawArrowPose(x, y, initialArrow[0], initialArrow[1], initialArrow[2], '#F59E0B', '初始');
-    }
+    drawInitParticles(x, y);
     if (dragPose) drawArrowPose(x, y, dragPose[0], dragPose[1], dragPose[2], tool === 'initial' ? '#F59E0B' : '#EC4899');
     if (pose) drawWheelchair(x, y, pose[0], pose[1], pose[2]);
 
@@ -632,7 +749,8 @@ canvas.addEventListener('pointerup', event => {
   if (tool === 'view' || !current) return;
   const [wx, wy, wyaw] = current;
   if (tool === 'initial' && initialPosePub) {
-    publishInitialPose(wx, wy, wyaw, 0.5, 0.26, '初始位姿已发送');
+    publishInitialPose(wx, wy, wyaw, 1.5, 0.26);
+    locExpanded = false;
     setTool('view');
   } else if (tool === 'goal' && goalPub) {
     if (joyReleasePub && state?.environment?.joy_state === 'awaiting_start') joyReleasePub.publish({});
@@ -672,10 +790,16 @@ async function submit(action, options = {}) {
 for (const name of ['view', 'initial', 'goal', 'waypoints']) {
   byId('mode-' + name).onclick = () => setTool(name);
 }
-byId('mode-gnss').onclick = () => {
+byId('loc-toggle').onclick = () => {
+  locExpanded = !locExpanded;
+  if (state) update(state);
+};
+byId('btn-drag-init').onclick = () => setTool(tool === 'initial' ? 'view' : 'initial');
+byId('btn-gnss-init').onclick = () => {
   const seed = state?.gnss_seed;
   if (seed?.status === 'ready' && Number.isFinite(seed.x) && Number.isFinite(seed.y) && Number.isFinite(seed.yaw)) {
-    publishInitialPose(seed.x, seed.y, seed.yaw, 2.0, 0.35, 'GNSS 初始位姿已发送');
+    publishInitialPose(seed.x, seed.y, seed.yaw, seed.sigma_xy || 3.5, 0.35);
+    locExpanded = false;
     setTool('view');
   }
 };
