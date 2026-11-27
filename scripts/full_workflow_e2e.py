@@ -125,14 +125,28 @@ def main():
     joy_rel_pub = node.create_publisher(Empty, '/joy/release', 10)
     goal_pub = node.create_publisher(PoseStamped, '/web/goal_pose', 10)
 
-    state = {'nav_status': '', 'map_cells': 0, 'plans': [], 'collision_stops': 0, 'truth_rows': []}
+    state = {'nav_status': '', 'map_cells': 0, 'map_msg': None, 'plans': [], 'collision_stops': 0, 'truth_rows': []}
     truth_ref = None
 
     def on_nav_status(msg):
         state['nav_status'] = msg.data
 
     def on_map(msg):
+        state['map_msg'] = msg
         state['map_cells'] = sum(1 for v in msg.data if v >= 0)
+
+    def map_cell_free(mx, my):
+        grid = state.get('map_msg')
+        if grid is None or grid.info.resolution <= 0:
+            return False
+        info = grid.info
+        q = info.origin.orientation
+        yaw = math.atan2(2 * (q.w * q.z + q.x * q.y), 1 - 2 * (q.y * q.y + q.z * q.z))
+        dx, dy = mx - info.origin.position.x, my - info.origin.position.y
+        c, s = math.cos(yaw), math.sin(yaw)
+        col = math.floor((c * dx + s * dy) / info.resolution)
+        row = math.floor((-s * dx + c * dy) / info.resolution)
+        return 0 <= col < info.width and 0 <= row < info.height and grid.data[row * info.width + col] == 0
 
     def on_plan(msg):
         if msg.poses:
@@ -199,7 +213,9 @@ def main():
         )
         goal_pub.publish(msg)
 
-    def drive_goal(mx, my, myaw=0.0, timeout=75.0):
+    def drive_goal(mx, my, myaw=0.0, timeout=75.0, wait_free=False):
+        if wait_free:
+            wait_until(lambda: map_cell_free(mx, my), 15.0, f'map cell ({mx}, {my}) free')
         state['nav_status'] = ''
         publish_goal(mx, my, myaw)
         # Wait briefly for Nav2 to leave idle or transition to arriving
@@ -352,6 +368,7 @@ def main():
 
         # Fountain basin in campus.sdf is at world (24, 20), r=2.70m -> map (0.0, 17.0)
         mapping_loop = [
+            (0.0, 5.5, 1.57),
             (0.0, 11.5, 1.57),
             (-4.0, 17.0, 1.57),
             (0.0, 23.0, 0.0),
@@ -359,7 +376,7 @@ def main():
             (0.0, 11.5, 3.14),
         ]
         for gx, gy, gyaw in mapping_loop:
-            drive_goal(gx, gy, gyaw, timeout=85.0)
+            drive_goal(gx, gy, gyaw, timeout=85.0, wait_free=True)
         spin_step(1.0)
         st2 = act('save_map', name='campus-flowerbed-e2e')
         assert st2['saved'] is True and st2['keyframes'] >= 8
@@ -417,8 +434,15 @@ def main():
         except Exception:
             pass
         if dash.poll() is None:
-            os.killpg(os.getpgid(dash.pid), signal.SIGTERM)
-            dash.wait(timeout=15)
+            try:
+                os.killpg(os.getpgid(dash.pid), signal.SIGTERM)
+                dash.wait(timeout=15)
+            except Exception:
+                try:
+                    os.killpg(os.getpgid(dash.pid), signal.SIGKILL)
+                except Exception:
+                    pass
+                dash.wait(timeout=5)
         dash_log.close()
         node.destroy_node()
         if rclpy.ok():
