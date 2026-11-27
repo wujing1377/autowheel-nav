@@ -118,8 +118,8 @@ def main():
     exec_ = SingleThreadedExecutor()
     exec_.add_node(node)
 
-    push_pub = node.create_publisher(Twist, '/vehicle/push_cmd', 10)
     joy_conn_pub = node.create_publisher(Bool, '/joy/connected', 10)
+    joy_cmd_pub = node.create_publisher(Twist, '/joy/cmd_vel', 10)
     joy_cal_pub = node.create_publisher(String, '/joy/calibration_state', 10)
     joy_raw_pub = node.create_publisher(Twist, '/joy/raw_wheels', 10)
     joy_rel_pub = node.create_publisher(Empty, '/joy/release', 10)
@@ -261,19 +261,35 @@ def main():
             st1 = act('start_drive_calibration')
             assert st1['module'] == 'drive_calibration' and st1['session_open']
             wait_until(lambda: get_status()['ndt_health'] == 'healthy', 30.0, 'calibration NDT healthy')
-            # Push wheelchair forward along promenade to build local keyframes
-            push_msg = Twist()
-            push_msg.linear.x = 0.50
-            for _ in range(32):
-                push_pub.publish(push_msg)
+            # Drive forward via virtual gamepad (B-mode) to build local keyframes (>= 3 at 0.60m spacing)
+            def pub_joy_vel(vx, wz=0.0):
+                joy_conn_pub.publish(Bool(data=True))
+                joy_cal_pub.publish(String(data=json.dumps({
+                    'connected': True, 'mode': 'velocity', 'armed': False,
+                    'gear_index': 1, 'gear_duty': 0.4, 'gears': [0.2, 0.4, 0.6, 0.8, 1.0],
+                    'target_left': 0.0, 'target_right': 0.0, 'cmd_left': 0.0, 'cmd_right': 0.0,
+                    'ramped_settled': False, 'braking': False, 'wait_neutral': False,
+                })))
+                tw = Twist()
+                tw.linear.x = float(vx)
+                tw.angular.z = float(wz)
+                joy_cmd_pub.publish(tw)
+
+            t_seed = time.monotonic()
+            while time.monotonic() - t_seed < 14.0:
+                pub_joy_vel(0.55)
                 spin_step(0.1)
-            push_pub.publish(Twist())
-            wait_until(lambda: (get_status().get('keyframes') or 0) >= 3, 25.0, 'calibration keyframes >= 3')
+                if (get_status().get('keyframes') or 0) >= 3:
+                    break
+            pub_joy_vel(0.0)
+            joy_rel_pub.publish(Empty())
+            spin_step(0.5)
+            wait_until(lambda: (get_status().get('keyframes') or 0) >= 3, 10.0, 'calibration keyframes >= 3')
 
             st1 = act('drive_lock_map')
             assert st1['drive_calibration']['map_locked'] is True
 
-            # Exercise virtual gamepad A-mode segment recording (forward & spin_ccw)
+            # Exercise virtual gamepad A-mode segment recording (forward, reverse, spin_ccw, spin_cw)
             def pub_joy_raw(left, right, settled=True):
                 joy_conn_pub.publish(Bool(data=True))
                 joy_cal_pub.publish(String(data=json.dumps({
@@ -288,14 +304,13 @@ def main():
                 rw.linear.y = float(right)
                 joy_raw_pub.publish(rw)
 
-            # Warmup/straight + spin_ccw + reverse + spin_cw pulses
-            for left, right, secs in ((0.4, 0.4, 2.6), (-0.4, -0.4, 2.6), (-0.1, 0.1, 2.6), (0.1, -0.1, 2.6)):
+            for left, right, secs in ((0.4, 0.4, 3.0), (-0.4, -0.4, 3.0), (-0.1, 0.1, 3.0), (0.1, -0.1, 3.0)):
                 t0 = time.monotonic()
                 while time.monotonic() - t0 < secs:
                     pub_joy_raw(left, right, True)
                     spin_step(0.05)
                 t0 = time.monotonic()
-                while time.monotonic() - t0 < 1.2:
+                while time.monotonic() - t0 < 1.4:
                     pub_joy_raw(0.0, 0.0, False)
                     spin_step(0.05)
 
@@ -315,6 +330,14 @@ def main():
             assert st1['drive_calibration']['applied'] is True
             assert (root / 'calibration/active_sim_drive.json').is_file()
             cal_path = st1['session'] + '/drive.json'
+            # Return near spawn origin before ending Stage 1 so campus map frame aligns cleanly
+            t_ret = time.monotonic()
+            while time.monotonic() - t_ret < 3.0:
+                pub_joy_vel(-0.55)
+                spin_step(0.1)
+            pub_joy_vel(0.0)
+            joy_rel_pub.publish(Empty())
+            spin_step(0.4)
             act('stop')
             report['stages']['stage1_calibration'] = {'passed': True, 'segments': len(st1['drive_calibration']['segments'])}
             print(f'[E2E] Stage 1 passed: manual calibration recorded {len(st1["drive_calibration"]["segments"])} segments', flush=True)
