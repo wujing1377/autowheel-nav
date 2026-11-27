@@ -252,6 +252,13 @@ function update(next) {
   byId('pose-y').textContent = pose ? pose[1].toFixed(2) : '—';
   byId('pose-yaw').textContent = pose ? `${(pose[2] * 180 / Math.PI) >= 0 ? '+' : ''}${(pose[2] * 180 / Math.PI).toFixed(1)}°` : '—';
   byId('keyframes').textContent = state.keyframes ?? '—';
+  const rowKf = byId('row-keyframes');
+  if (rowKf) rowKf.hidden = !mapping;
+  const legendN10 = byId('legend-n10');
+  if (legendN10) {
+    const active = state.active_sensors || [];
+    legendN10.style.display = (active.includes('n10') || active.includes('n10_right')) ? 'contents' : 'none';
+  }
 
   const trackEl = byId('tracking');
   trackEl.textContent = healthLabels[state.ndt_health] || state.ndt_health || '—';

@@ -22,13 +22,14 @@ export function joyStatusInfo(joy) {
 export function baseStatusInfo(state) {
   const base = state?.telemetry?.base || {};
   const env = state?.environment || {};
+  const name = env.kind === 'hardware' ? 'ESP32' : '仿真底盘';
   const rawState = base.state || env.base_state || '';
   const connected = base.connected ?? env.base_connected;
-  if (rawState === 'ESTOP_OPEN') return baseStateMap.ESTOP_OPEN;
-  if (rawState === 'ESTOP_LATCHED' || base.stop_latched) return baseStateMap.ESTOP_LATCHED;
-  if (connected === false || rawState === 'DISCONNECTED') return baseStateMap.DISCONNECTED;
-  if (baseStateMap[rawState]) return baseStateMap[rawState];
-  return { text: connected ? 'ESP32' : 'ESP32 等待', level: connected ? 'ok' : 'warn', detail: connected ? '就绪' : '等待' };
+  if (rawState === 'ESTOP_OPEN') return { text: '急停断开', level: 'error', detail: '急停断开', rawState };
+  if (rawState === 'ESTOP_LATCHED' || base.stop_latched) return { text: '急停锁存', level: 'error', detail: '急停锁存', rawState };
+  if (connected === false || rawState === 'DISCONNECTED') return { text: `${name} 离线`, level: 'error', detail: '离线', rawState };
+  if (baseStateMap[rawState]) return { ...baseStateMap[rawState], text: name, rawState };
+  return { text: connected ? name : `${name} 等待`, level: connected ? 'ok' : 'warn', detail: connected ? '就绪' : '等待', rawState };
 }
 
 function fmtCount(n) {
@@ -77,7 +78,7 @@ function buildPanel(panel) {
         <span id="tel-ekf-sub" class="kpi-tile-sub mono">—</span>
       </div>
       <div class="kpi-tile">
-        <span class="kpi-tile-lbl">ESP32</span>
+        <span id="tel-base-lbl" class="kpi-tile-lbl">底盘</span>
         <span id="tel-base" class="kpi-tile-val">—</span>
         <span id="tel-base-sub" class="kpi-tile-sub mono">—</span>
       </div>
@@ -259,16 +260,23 @@ export function updateTelemetry(state, ids = {}) {
   const jInfo = joyStatusInfo(env.joy_state);
   const joyDot = byId('joy-dot');
   const joyStatusEl = byId('joy-status');
+  const joyChip = joyStatusEl?.closest('.health-chip');
+  if (joyChip) {
+    const showJoy = Boolean(env.joy_state);
+    joyChip.hidden = !showJoy;
+    if (joyChip.previousElementSibling?.classList.contains('health-div')) joyChip.previousElementSibling.hidden = !showJoy;
+  }
   if (joyDot) joyDot.className = `dot ${jInfo.dot}`;
   if (joyStatusEl) joyStatusEl.textContent = jInfo.text;
 
   const activeSet = Array.isArray(state?.active_sensors) ? new Set(state.active_sensors) : null;
+  const isSim = env.kind === 'simulation';
   const sensorDefs = [
-    ['c16', 'C16'],
-    ['imu', 'H30'],
+    ['c16', isSim ? '3D 雷达' : 'C16'],
+    ['imu', isSim ? 'IMU' : 'H30'],
     ['n10', '左 N10'],
     ['n10_right', '右 N10'],
-    ['gnss', 'G60'],
+    ['gnss', isSim ? 'GNSS' : 'G60'],
   ];
   const topSensors = byId('topbar-sensors');
   if (topSensors) {
@@ -334,16 +342,23 @@ export function updateTelemetry(state, ids = {}) {
     byId('tel-ekf-sub').textContent = `拒帧 ${ndt.rejects ?? 0}`;
   }
 
-  // ESP32 KPI tile
+  // Chassis KPI tile
+  const baseLbl = byId('tel-base-lbl');
+  if (baseLbl) baseLbl.textContent = env.kind === 'hardware' ? 'ESP32' : '仿真底盘';
   const baseEl = byId('tel-base');
   baseEl.textContent = bInfo.detail;
   baseEl.className = 'kpi-tile-val ' + (bInfo.level === 'ok' ? 'ok' : bInfo.level === 'error' ? 'err' : '');
   const trim = base.trim;
-  byId('tel-base-sub').textContent = trim?.queried ? `${trim.left_pm} / ${trim.right_pm}‰` : (env.kind === 'simulation' ? '仿真' : '—');
+  byId('tel-base-sub').textContent = (env.kind === 'hardware' && trim?.queried)
+    ? `${trim.left_pm} / ${trim.right_pm}‰`
+    : (bInfo.rawState || (env.kind === 'simulation' ? 'Gazebo' : '—'));
 
   // Point Cloud
   byId('tel-map-stats').textContent = `${fmtCount(ndt.input_points)} → ${fmtCount(ndt.target_points)}`;
-  byId('tel-map-sub').textContent = `${state?.keyframes ?? 0} KF · ${ndt.rejects ?? 0} 拒`;
+  const rejText = `${ndt.rejects ?? 0} 拒`;
+  byId('tel-map-sub').textContent = state?.module === 'navigation'
+    ? `静态地图 · ${rejText}`
+    : `${state?.keyframes ?? 0} KF · ${rejText}`;
 
   // Sensors (filtered strictly to active session sensors)
   const rows = [];

@@ -121,6 +121,8 @@ function update(next) {
   byId('pose-yaw').textContent = pose ? `${(pose[2] * 180 / Math.PI) >= 0 ? '+' : ''}${(pose[2] * 180 / Math.PI).toFixed(1)}°` : '—';
   byId('phase-kf').textContent = String(state.keyframes ?? 0);
   byId('finish').disabled = state.busy || requested;
+  const trimCard = document.querySelector('.trim-card');
+  if (trimCard) trimCard.hidden = state.environment?.kind !== 'hardware';
   updateTelemetry(state);
   if (state.drive_calibration) updateDrive();
   if (state.error) showMessage(state.error, true);
@@ -447,11 +449,11 @@ function drawWheelchair(x, y, px, py, yaw) {
   ctx.translate(x(px), y(py));
   ctx.rotate(-yaw);
   ctx.fillStyle = '#0F172A';
-  ctx.strokeStyle = '#38BDF8';
+  ctx.strokeStyle = '#34D399';
   ctx.lineWidth = 1.8;
   ctx.fillRect(-0.28 * ppm, -0.30 * ppm, 1.06 * ppm, 0.60 * ppm);
   ctx.strokeRect(-0.28 * ppm, -0.30 * ppm, 1.06 * ppm, 0.60 * ppm);
-  ctx.strokeStyle = '#38BDF8';
+  ctx.strokeStyle = '#34D399';
   ctx.lineWidth = 2;
   ctx.lineCap = 'round';
   ctx.lineJoin = 'round';
@@ -500,13 +502,13 @@ function draw(now) {
     }
     if (byId('show-ndt-map')?.checked) points('ndt_map', 'rgba(148, 163, 184, 0.55)', 1.6, true);
     if (byId('show-cloud')?.checked) points('cloud', 'rgba(56, 189, 248, 0.85)', 2.0);
-    if (byId('show-scans').checked) {
-      points('scan_left', '#F59E0B', 2.2);
+    if (byId('show-scans')?.checked) {
+      points('scan_left', '#FB923C', 2.2);
       points('scan_right', '#A78BFA', 2.2);
     }
-    if (byId('show-nav-scan').checked) points('scan_nav', '#F472B6', 2.4);
-    if (byId('show-path').checked && route.length) {
-      ctx.strokeStyle = '#34D399';
+    if (byId('show-nav-scan')?.checked) points('scan_nav', '#67E8F9', 2.4);
+    if (byId('show-path')?.checked && route.length) {
+      ctx.strokeStyle = '#10B981';
       ctx.lineWidth = 2.2;
       ctx.lineCap = 'round';
       ctx.lineJoin = 'round';

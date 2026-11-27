@@ -99,7 +99,9 @@ function update(state) {
   byId('real-form').hidden = !isHardware;
   byId('sim-form').hidden = isHardware;
   byId('imu-mission-card').hidden = !isHardware;
-  document.querySelectorAll('.imu-fw-row').forEach(el => { el.hidden = !isHardware; });
+  document.querySelectorAll('.imu-fw-row, .hw-fw-row').forEach(el => { el.hidden = !isHardware; });
+  const fwList = document.querySelector('.fw-list');
+  if (fwList) fwList.hidden = !isHardware;
 
   byId('env-dot').className = 'dot ' + (connected ? 'ok' : state.action === 'start_environment' ? 'warn' : '');
   byId('env-text').textContent = isHardware
@@ -109,11 +111,17 @@ function update(state) {
   const bInfo = baseStatusInfo(state);
   byId('esp-dot').className = 'dot ' + (connected || world.base_connected ? bInfo.level : state.action === 'start_environment' ? 'warn' : '');
   const espStatus = byId('esp-status');
-  if (espStatus) espStatus.textContent = (connected || world.base_connected) ? bInfo.text : 'ESP32';
+  if (espStatus) espStatus.textContent = (connected || world.base_connected) ? bInfo.text : (isHardware ? 'ESP32' : '仿真底盘');
 
   const jInfo = joyStatusInfo(world.joy_state);
   const joyDot = byId('joy-dot');
   const joyText = byId('joy-status');
+  const joyChip = joyText?.closest('.health-chip');
+  if (joyChip) {
+    const showJoy = Boolean(world.joy_state);
+    joyChip.hidden = !showJoy;
+    if (joyChip.previousElementSibling?.classList.contains('health-div')) joyChip.previousElementSibling.hidden = !showJoy;
+  }
   if (joyDot) joyDot.className = `dot ${jInfo.dot}`;
   if (joyText) joyText.textContent = jInfo.text;
 
