@@ -1932,8 +1932,8 @@ class Workflow:
             if action == 'start_imu_calibration' and not self.imu_calibration_ready():
                 raise RuntimeError('请使用工控机启动台连接 H30，并等待原始磁场数据')
             if action == 'start_drive_calibration' and (
-                    not self.hardware or self.world_status != 'running' or self.hardware_blocker()):
-                raise RuntimeError('请先连接底盘与传感器')
+                    self.world_status != 'running' or (self.hardware and self.hardware_blocker())):
+                raise RuntimeError('请先连接底盘与传感器' if self.hardware else '请先启动仿真')
             if action in self.DRIVE_ACTIONS:
                 if not self.session_open or self.status != 'running' or not self.drive_calibration:
                     raise RuntimeError('请先进入油门标定')
