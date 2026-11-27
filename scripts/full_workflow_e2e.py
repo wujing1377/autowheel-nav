@@ -118,10 +118,10 @@ def main():
     if not os.environ.get('GZ_PARTITION'):
         os.environ['GZ_PARTITION'] = 'nav-car-workflow-e2e'
     os.environ.setdefault('GZ_IP', '127.0.0.1')
-    os.environ['RMW_IMPLEMENTATION'] = 'rmw_fastrtps_cpp'
-    os.environ['FASTDDS_BUILTIN_TRANSPORTS'] = 'UDPv4'
+    os.environ['RMW_IMPLEMENTATION'] = 'rmw_cyclonedds_cpp'
+    os.environ.pop('FASTDDS_BUILTIN_TRANSPORTS', None)
     os.environ['ROS_AUTOMATIC_DISCOVERY_RANGE'] = 'LOCALHOST'
-    os.environ.pop('CYCLONEDDS_URI', None)
+    os.environ['CYCLONEDDS_URI'] = f"file://{root / 'src/nav_car_bringup/config/cyclonedds_local.xml'}"
 
     check_reverse_steering_alignment()
     factory = DriveFeedforward(str(root / 'calibration/drive.json'))
@@ -423,13 +423,13 @@ def main():
         mapping_loop = [
             (0.0, 5.5, 1.57),
             (0.0, 11.5, 1.57),
-            (-3.5, 13.0, 2.20),
+            (-2.5, 13.5, 2.20),
             (-4.0, 17.0, 1.57),
             (-3.5, 21.5, 0.78),
             (0.0, 23.0, 0.0),
             (3.5, 21.5, -0.78),
             (4.0, 17.0, -1.57),
-            (3.5, 13.0, -2.50),
+            (2.5, 13.5, -2.50),
             (0.0, 11.5, 3.14),
         ]
         for gx, gy, gyaw in mapping_loop:
