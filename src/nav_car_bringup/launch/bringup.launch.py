@@ -28,9 +28,11 @@ def generate_launch_description():
     autosave_interval = LaunchConfiguration('autosave_interval')
     wait_for_initial_pose = LaunchConfiguration('wait_for_initial_pose')
     use_odometry = LaunchConfiguration('use_odometry')
+    world = LaunchConfiguration('world')
     gazebo_gui = LaunchConfiguration('gazebo_gui')
     spawn_x = LaunchConfiguration('spawn_x')
     spawn_y = LaunchConfiguration('spawn_y')
+    spawn_z = LaunchConfiguration('spawn_z')
     spawn_yaw = LaunchConfiguration('spawn_yaw')
     map_path = LaunchConfiguration('map_path')
     grid_path = LaunchConfiguration('grid_path')
@@ -40,10 +42,12 @@ def generate_launch_description():
         PythonLaunchDescriptionSource(os.path.join(gazebo_dir, 'launch', 'sim.launch.py')),
         condition=IfCondition(LaunchConfiguration('start_sim')),
         launch_arguments={
+            'world': world,
             'calibration': calibration,
             'gazebo_gui': gazebo_gui,
             'spawn_x': spawn_x,
             'spawn_y': spawn_y,
+            'spawn_z': spawn_z,
             'spawn_yaw': spawn_yaw,
         }.items(),
     )
@@ -251,9 +255,11 @@ def generate_launch_description():
         DeclareLaunchArgument('ekf_open_loop', default_value=PythonExpression([
             "'true' if '", mode, "' != 'calibration' and '", calibration, "' != '' else 'false'"])),
         open_loop,
+        DeclareLaunchArgument('world', default_value='campus.sdf'),
         DeclareLaunchArgument('gazebo_gui', default_value='true'),
         DeclareLaunchArgument('spawn_x', default_value='24.0'),
         DeclareLaunchArgument('spawn_y', default_value='6.0'),
+        DeclareLaunchArgument('spawn_z', default_value='0.0'),
         DeclareLaunchArgument('spawn_yaw', default_value='1.5708'),
         DeclareLaunchArgument('map_path', default_value='/workspace/maps/campus.pcd'),
         DeclareLaunchArgument('grid_path', default_value='/workspace/maps/campus'),

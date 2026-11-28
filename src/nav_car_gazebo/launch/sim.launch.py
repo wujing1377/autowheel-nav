@@ -17,7 +17,7 @@ from launch.actions import (
 from launch.conditions import IfCondition
 from launch.event_handlers import OnProcessExit
 from launch.launch_description_sources import PythonLaunchDescriptionSource
-from launch.substitutions import Command, LaunchConfiguration
+from launch.substitutions import Command, LaunchConfiguration, PathJoinSubstitution
 from launch_ros.actions import Node
 from launch_ros.parameter_descriptions import ParameterValue
 
@@ -28,28 +28,33 @@ def generate_launch_description():
         dimensions = json.load(stream)
     gazebo_share = get_package_share_directory('nav_car_gazebo')
     xacro_path = os.path.join(desc_share, 'urdf', 'nav_car.urdf.xacro')
-    world_path = os.path.join(gazebo_share, 'worlds', 'campus.sdf')
+    world_name = LaunchConfiguration('world')
+    world_path = PathJoinSubstitution([gazebo_share, 'worlds', world_name])
     calibration = LaunchConfiguration('calibration')
     spawn_x = LaunchConfiguration('spawn_x')
     spawn_y = LaunchConfiguration('spawn_y')
+    spawn_z = LaunchConfiguration('spawn_z')
     spawn_yaw = LaunchConfiguration('spawn_yaw')
     gazebo_gui = LaunchConfiguration('gazebo_gui')
     gui_config = os.path.join(gazebo_share, 'config', 'gui.config')
     urdf_out = os.environ.get('NAV_CAR_URDF_OUTPUT', '/tmp/nav_car.urdf')
 
-    transport = [AppendEnvironmentVariable('GZ_SIM_RESOURCE_PATH', os.path.dirname(desc_share))]
+    transport = [
+        AppendEnvironmentVariable('GZ_SIM_RESOURCE_PATH', os.path.dirname(desc_share)),
+        AppendEnvironmentVariable('GZ_SIM_RESOURCE_PATH', os.path.dirname(gazebo_share)),
+    ]
     if 'microsoft' in platform.release().lower() and not os.environ.get('GZ_IP'):
         # On WSL use the local interface for Gazebo, its bridge and GUI.
         transport.append(SetEnvironmentVariable('GZ_IP', '127.0.0.1'))
 
     robot_description = ParameterValue(Command(['xacro ', xacro_path]), value_type=str)
 
-    rendering = '--headless-rendering' if os.environ.get('NAV_CAR_GZ_HEADLESS') == '1' else ''
+    rendering = '--headless-rendering ' if os.environ.get('NAV_CAR_GZ_HEADLESS') == '1' else ''
     gz = IncludeLaunchDescription(
         PythonLaunchDescriptionSource(
             os.path.join(get_package_share_directory('ros_gz_sim'), 'launch', 'gz_sim.launch.py')
         ),
-        launch_arguments={'gz_args': f'-r -s -v 2 {rendering} {world_path}'}.items(),
+        launch_arguments={'gz_args': [f'-r -s -v 2 {rendering}', world_path]}.items(),
     )
 
     gui = ExecuteProcess(
@@ -83,7 +88,7 @@ def generate_launch_description():
             '-name', 'nav_car',
             '-x', spawn_x,
             '-y', spawn_y,
-            '-z', '0.0',
+            '-z', spawn_z,
             '-Y', spawn_yaw,
             '--ros-args', '--log-level', 'warn',
         ],
@@ -126,10 +131,12 @@ def generate_launch_description():
     )
 
     return LaunchDescription([
+        DeclareLaunchArgument('world', default_value='campus.sdf'),
         DeclareLaunchArgument('calibration', default_value=''),
         DeclareLaunchArgument('gazebo_gui', default_value='true'),
         DeclareLaunchArgument('spawn_x', default_value='24.0'),
         DeclareLaunchArgument('spawn_y', default_value='6.0'),
+        DeclareLaunchArgument('spawn_z', default_value='0.0'),
         DeclareLaunchArgument('spawn_yaw', default_value='1.5708'),
         *transport,
         gz,

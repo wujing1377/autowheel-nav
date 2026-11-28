@@ -40,7 +40,18 @@ from sensor_probe import BASE_TOPICS, LOCALIZATION_TOPICS, SENSOR_TOPICS, record
 
 
 class Workflow:
-    SCENARIOS = {'campus': {'label': '校园广场', 'spawn': {'x': 24.0, 'y': 3.0, 'yaw': 0.0}}}
+    SCENARIOS = {
+        'campus': {
+            'label': '校园广场（平地）',
+            'world': 'campus.sdf',
+            'spawn': {'x': 24.0, 'y': 3.0, 'z': 0.0, 'yaw': 0.0},
+        },
+        'terrace_courtyard': {
+            'label': '坡地庭院园区（深圳实景地形）',
+            'world': 'terrace_courtyard.sdf',
+            'spawn': {'x': 0.0, 'y': 0.0, 'z': 0.02, 'yaw': 0.0},
+        },
+    }
     IMU_ACTIONS = {
         'imu_stationary': ('setup',),
         'imu_start_turn': ('ready',),
@@ -1201,7 +1212,9 @@ class Workflow:
             sim_cal = next((p for p in (self.root / 'calibration/active_sim_drive.json', self.root / 'calibration/drive.json') if p.is_file()), None)
             sim_env = role_env(environment, 'compute')
             compute_cpus = role_affinity('compute')
+            world_file = self.SCENARIOS[scenario].get('world', 'campus.sdf')
             self.start_world_process(['ros2', 'launch', 'nav_car_gazebo', 'sim.launch.py',
+                                      'world:=' + world_file,
                                       'gazebo_gui:=false',
                                       *(['calibration:=' + str(sim_cal)] if sim_cal else []),
                                       *[f'spawn_{k}:={v}' for k, v in origin.items()]],
