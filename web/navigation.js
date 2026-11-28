@@ -52,7 +52,6 @@ const chasePip = byId('chase-pip');
 const chaseOpenPill = byId('chase-open-pill');
 const chase3d = chaseCanvas ? createChaseView3D(chaseCanvas) : null;
 let chaseVisible = !isMobileViewport();
-let chaseExpanded = false;
 let chaseShowObs = true;
 let chaseShowGnd = true;
 
@@ -195,17 +194,11 @@ document.querySelectorAll('.rviz-item input[type="checkbox"]').forEach(cb => {
   });
 });
 
-// Chase-Cam PiP header buttons
+// Live 3D window header buttons
 byId('chase-close')?.addEventListener('click', () => setChaseVisible(false));
 byId('chase-collapse-btn')?.addEventListener('click', () => setChaseVisible(false));
 byId('chase-open-pill')?.addEventListener('click', () => setChaseVisible(true));
 byId('chase-reset')?.addEventListener('click', () => chase3d?.resetCamera());
-byId('chase-expand')?.addEventListener('click', () => {
-  chaseExpanded = !chaseExpanded;
-  chasePip?.classList.toggle('expanded', chaseExpanded);
-  const btn = byId('chase-expand');
-  if (btn) btn.textContent = chaseExpanded ? '⤡' : '⤢';
-});
 byId('chase-toggle-obs')?.addEventListener('click', () => {
   chaseShowObs = !chaseShowObs;
   byId('chase-toggle-obs')?.classList.toggle('active', chaseShowObs);

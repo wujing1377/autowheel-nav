@@ -423,6 +423,14 @@ class DashboardHandler(http.server.SimpleHTTPRequestHandler):
         if path == '/health':
             self.send_json({'status': 'ok'})
             return
+        if path == '/assets/wheelchair.glb':
+            glb = Path(__file__).resolve().parents[1] / 'src/nav_car_description/models/wheelchair/wheelchair.glb'
+            if not glb.is_file():
+                self.send_response(404)
+                self.end_headers()
+                return
+            self.send_bytes('model/gltf-binary', glb.read_bytes())
+            return
         if path == '/map_info.json':
             msg = self.map_cache.snapshot()
             if msg is None:
