@@ -5,6 +5,10 @@ maps/*.pcd
 maps/*.bt
 maps/*.pgm
 maps/*.yaml
+maps/**/*.pcd
+maps/**/*.bt
+maps/**/*.pgm
+maps/**/*.yaml
 !maps/campus.pgm
 !maps/campus.yaml
 .cache/

@@ -509,7 +509,7 @@ export function createChaseView3D(canvas) {
       drawLines(arcsGeo, [0.58, 0.64, 0.72, 0.18], vp);
 
       const slowFront = Math.max(1.35, stopFrontM + 0.25);
-      const isSlow = collisionAction === 2 || collisionAction === 3;
+      const isSlow = collisionAction === 2 || collisionAction === 3 || collisionAction === 4;
       const isStop = collisionAction === 1;
       gl.depthMask(false);
       drawDynamic(rectFill(-0.60, slowFront, -0.58, 0.58, GROUND_Z + 0.004),

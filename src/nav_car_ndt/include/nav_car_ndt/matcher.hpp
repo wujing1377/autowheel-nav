@@ -34,7 +34,7 @@ public:
   bool resultUsable() const {
     if (mapping_) { return legacy_.hasConverged(); }
     const auto & result = core_.result();
-    return result.transform.allFinite() && result.iterations > 0 && result.iterations < max_iterations_;
+    return result.transform.allFinite() && result.iterations > 0;
   }
   Eigen::Matrix4f getFinalTransformation() {
     return mapping_ ? legacy_.getFinalTransformation() : core_.result().transform;

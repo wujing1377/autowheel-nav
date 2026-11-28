@@ -1,19 +1,23 @@
 extrinsics:
-  # Symmetric CAD-aligned sensor optical centers relative to base_link (0.13 m above the floor).
+  # Sensor optical centers relative to base_link (0.13 m above the floor).
   lidar_16_link:
-    xyz: [-0.16, 0.0, 1.32]
-    rpy: [0.0, 0.0, 0.0]
+    # Measured after the C16 was turned to face forward in the corridor.
+    xyz: [-0.163677, 0.0, 1.31846]
+    rpy: [0.0085521, 0.0005236, -0.0106465]
   scan_left_link:
-    xyz: [0.57, 0.27, 0.41]
-    rpy: [0.0, 0.0, 1.5708]
+    # Y and yaw from C16 corridor wall matching. X and Z are CAD priors.
+    xyz: [0.566922, 0.247, 0.412229]
+    rpy: [0.0, 0.0, 1.4730579]
   scan_right_link:
-    xyz: [0.57, -0.27, 0.41]
-    rpy: [0.0, 0.0, -1.5708]
+    xyz: [0.566922, -0.272, 0.412229]
+    rpy: [0.0, 0.0, -1.6755161]
   imu_link:
-    xyz: [-0.16, 0.16, 1.24]
+    # Approximate photo-based position on the left end of the rear crossbar.
+    xyz: [-0.16, 0.16, 1.23]
     rpy: [0.0, 0.0, 0.0]
   gnss_link:
-    xyz: [-0.16, -0.16, 1.24]
+    # Approximate antenna center on the right end of the rear crossbar.
+    xyz: [-0.16, -0.17, 1.24]
     rpy: [0.0, 0.0, 0.0]
 
 # Occupied wheelchair, in base_link coordinates (ground Z is -0.13 m).

@@ -1223,7 +1223,7 @@ private:
     const int iterations = ndt_.getFinalNumIteration();
     const double elapsed_ms = std::chrono::duration<double, std::milli>(
       std::chrono::steady_clock::now() - started).count();
-    const double correction_limit = std::min(tracking_distance_tolerance_, 0.25 + 4.5 * prediction_dt);
+    const double correction_limit = tracking_distance_tolerance_;
     last_correction_limit_ = correction_limit;
     last_alignment_z_ = nz;
     last_alignment_yaw_ = dyaw;

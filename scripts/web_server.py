@@ -14,7 +14,8 @@ from urllib.parse import urlsplit
 import numpy as np
 import rclpy
 from geometry_msgs.msg import PoseStamped
-from nav_msgs.msg import OccupancyGrid
+from nav_msgs.msg import OccupancyGrid, Odometry
+from rcl_interfaces.srv import SetParameters
 from rclpy.callback_groups import MutuallyExclusiveCallbackGroup
 from rclpy.executors import MultiThreadedExecutor
 from rclpy.parameter import Parameter
@@ -23,7 +24,7 @@ from rclpy.time import Time
 from rclpy.signals import SignalHandlerOptions
 from sensor_msgs.msg import LaserScan, PointCloud2
 from sensor_msgs_py.point_cloud2 import read_points_numpy
-from std_msgs.msg import String
+from std_msgs.msg import Bool, String
 from tf2_ros import Buffer, TransformException, TransformListener
 
 
@@ -482,12 +483,125 @@ class DashboardHandler(http.server.SimpleHTTPRequestHandler):
         super().do_GET()
 
 
+class KinematicSimWorkflow:
+    """Lightweight workflow status/action shim for Autoware-style kinematic simulation."""
+
+    hardware = False
+
+    def __init__(self, map_cache, bridge_port=9091, map_label='kinematic_sim'):
+        self.node = map_cache.node
+        self.bridge_port = int(bridge_port)
+        self.map_label = map_label or 'kinematic_sim'
+        self.lock = threading.Lock()
+        self.pose = None
+        self.pose_ts = 0.0
+        self.vx = 0.0
+        self.wz = 0.0
+        self.z = 0.0
+        self.roll_deg = 0.0
+        self.pitch_deg = 0.0
+        self.navigation_ready = False
+        self.nav_speed_mps = 0.50
+        self.controller_params = self.node.create_client(
+            SetParameters, '/controller_server/set_parameters',
+            callback_group=map_cache.vis_group)
+        ready_qos = QoSProfile(depth=1, durability=DurabilityPolicy.TRANSIENT_LOCAL)
+        self.node.create_subscription(
+            Odometry, '/ekf/odom', self._on_odom, 10, callback_group=map_cache.stream_group)
+        self.node.create_subscription(
+            Bool, '/nav_car/navigation_ready', self._on_ready, ready_qos,
+            callback_group=map_cache.map_group)
+
+    def _on_odom(self, msg):
+        p = msg.pose.pose.position
+        q = msg.pose.pose.orientation
+        yaw = math.atan2(2.0 * (q.w * q.z + q.x * q.y), 1.0 - 2.0 * (q.y * q.y + q.z * q.z))
+        sinp = max(-1.0, min(1.0, 2.0 * (q.w * q.y - q.z * q.x)))
+        pitch = math.asin(sinp)
+        roll = math.atan2(2.0 * (q.w * q.x + q.y * q.z), 1.0 - 2.0 * (q.x * q.x + q.y * q.y))
+        with self.lock:
+            self.pose = [p.x, p.y, yaw]
+            self.z = p.z
+            self.roll_deg = math.degrees(roll)
+            self.pitch_deg = math.degrees(pitch)
+            self.vx = msg.twist.twist.linear.x
+            self.wz = msg.twist.twist.angular.z
+            self.pose_ts = time.monotonic()
+
+    def _on_ready(self, msg):
+        with self.lock:
+            self.navigation_ready = bool(msg.data)
+
+    def session_page(self):
+        return '/navigation.html'
+
+    def snapshot(self):
+        with self.lock:
+            fresh = self.pose is not None and (time.monotonic() - self.pose_ts) < 2.0
+            pose = list(self.pose) if self.pose else None
+            ready = self.navigation_ready
+            speed = self.nav_speed_mps
+            z, roll_deg, pitch_deg, vx, wz = self.z, self.roll_deg, self.pitch_deg, self.vx, self.wz
+        return {
+            'enabled': True,
+            'hardware': False,
+            'kinematic_sim': True,
+            'module': 'navigation',
+            'status': 'running',
+            'busy': False,
+            'error': '',
+            'saved': False,
+            'saved_map': self.map_label,
+            'artifact': self.map_label,
+            'rosbridge_port': self.bridge_port,
+            'ndt_health': 'healthy',
+            'navigation_ready': ready,
+            'pose': pose,
+            'fused_pose': pose,
+            'pose_fresh': fresh,
+            'active_sensors': ['c16', 'n10', 'n10_right', 'imu'],
+            'environment': {'status': 'running', 'joy_state': 'autonomous'},
+            'settings': {
+                'nav_speed_mps': speed,
+                'stop_front_m': 1.06,
+                'inflation_radius': 0.85,
+            },
+            'telemetry': {
+                'z_m': round(z, 3),
+                'roll_deg': round(roll_deg, 2),
+                'pitch_deg': round(pitch_deg, 2),
+                'vx_mps': round(vx, 3),
+                'wz_radps': round(wz, 3),
+            },
+        }
+
+    def submit(self, payload):
+        action = payload.get('action')
+        if action == 'set_navigation_speed':
+            val = max(0.10, min(1.20, float(payload.get('nav_speed_mps', 0.50))))
+            with self.lock:
+                self.nav_speed_mps = val
+            if self.controller_params.service_is_ready():
+                req = SetParameters.Request(parameters=[
+                    Parameter('FollowPath.vx_max', value=val).to_parameter_msg()
+                ])
+                self.controller_params.call_async(req)
+            return {'accepted': True, 'nav_speed_mps': val}
+        return {'accepted': True, 'action': action}
+
+    def close(self):
+        pass
+
+
 def main():
     parser = argparse.ArgumentParser(description='Serve the nav car LAN dashboard')
     parser.add_argument('--bind', default='0.0.0.0')
     parser.add_argument('--port', type=int, default=8080)
     parser.add_argument('--workflow', action='store_true')
     parser.add_argument('--hardware', action='store_true')
+    parser.add_argument('--kinematic-sim', action='store_true')
+    parser.add_argument('--bridge-port', type=int, default=9091)
+    parser.add_argument('--map-label', default='kinematic_sim')
     for name in ('simulation-port', 'simulation-bridge', 'hardware-port', 'hardware-bridge'):
         parser.add_argument('--' + name, type=int)
     args = parser.parse_args()
@@ -510,6 +624,9 @@ def main():
         links = {'simulation': [args.simulation_port, args.simulation_bridge],
                  'hardware': [args.hardware_port, args.hardware_bridge]}
         DashboardHandler.workflow = Workflow(cache, hardware=args.hardware, links=links)
+    elif args.kinematic_sim:
+        DashboardHandler.workflow = KinematicSimWorkflow(
+            cache, bridge_port=args.bridge_port, map_label=args.map_label)
     import signal
     shutting_down = False
     def stop_server(signum, frame):

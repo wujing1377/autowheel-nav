@@ -37,7 +37,7 @@ let trajectory = [];
 let mapLayer = { etag: '', info: null, img: null };
 let costmapLayer = { info: null, img: null };
 let navStatusText = '待命';
-let collisionAction = 0; // 0=none, 1=stop, 2=slowdown, 3=approach
+let collisionAction = 0; // 0=none, 1=stop, 2=slowdown, 3=approach, 4=limit
 let activeTab = 'nav';
 
 let goalPub, waypointsPub, initialPosePub, cancelNavPub, joyReleasePub, stopService;
@@ -352,7 +352,7 @@ function connect(port) {
     if (collisionAction === 1) {
       badge.textContent = '停障触发';
       badge.className = 'err';
-    } else if (collisionAction === 2 || collisionAction === 3) {
+    } else if (collisionAction === 2 || collisionAction === 3 || collisionAction === 4) {
       badge.textContent = '减速避障';
       badge.className = 'warn';
     } else {
@@ -831,7 +831,7 @@ function drawWheelchair(x, y, px, py, yaw) {
 
   if (byId('show-slow-zone')?.checked) {
     const slowFront = Math.max(1.35, stopFrontM + 0.25);
-    const activeSlow = collisionAction === 2 || collisionAction === 3;
+    const activeSlow = collisionAction === 2 || collisionAction === 3 || collisionAction === 4;
     ctx.save();
     ctx.fillStyle = activeSlow ? 'rgba(245, 158, 11, 0.16)' : 'rgba(245, 158, 11, 0.03)';
     ctx.strokeStyle = activeSlow ? '#FBBF24' : 'rgba(245, 158, 11, 0.48)';

@@ -341,9 +341,10 @@ collision_monitor:
       enabled: True
     PolygonSlowdown:
       type: "polygon"
-      action_type: "slowdown"
+      action_type: "limit"
       points: "[[1.35, 0.58], [1.35, -0.58], [-0.60, -0.58], [-0.60, 0.58]]"
-      slowdown_ratio: 0.50
+      linear_limit: 0.25
+      angular_limit: 0.85
       min_points: 4
       visualize: False
       enabled: True
