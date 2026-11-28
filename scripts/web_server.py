@@ -48,6 +48,7 @@ class MapCache:
         self.tf_listener = TransformListener(self.tf, self.node)
         self.pose_pub = self.node.create_publisher(PoseStamped, '/web/vehicle_pose', 10)
         self.cloud_pub = self.node.create_publisher(String, '/web/cloud', 10)
+        self.cloud3d_pub = self.node.create_publisher(String, '/web/cloud3d', 10)
         self.aligned_pub = self.node.create_publisher(String, '/web/aligned_cloud', 10)
         self.ndt_map_pub = self.node.create_publisher(String, '/web/ndt_map', qos)
         self.node.create_subscription(
@@ -59,6 +60,9 @@ class MapCache:
                                       callback_group=self.stream_group)
         self.node.create_subscription(PointCloud2, '/lidar_16/obstacle_points',
                                       lambda msg: self.on_cloud(msg, 'obstacle3d'), qos_profile_sensor_data,
+                                      callback_group=self.stream_group)
+        self.node.create_subscription(PointCloud2, '/lidar_16/ground_points',
+                                      lambda msg: self.on_cloud(msg, 'ground3d'), qos_profile_sensor_data,
                                       callback_group=self.stream_group)
         for side in ('left', 'right'):
             self.node.create_subscription(LaserScan, '/scan_' + side + suffix,
@@ -84,6 +88,13 @@ class MapCache:
         return np.round(points[:, :2].astype(float), 3).flatten().tolist()
 
     @staticmethod
+    def xyz(points, max_points=750):
+        if not len(points):
+            return []
+        step = max(1, (len(points) + max_points - 1) // max_points)
+        return np.round(points[::step, :3].astype(float), 2).flatten().tolist()
+
+    @staticmethod
     def points(msg):
         points = read_points_numpy(msg, field_names=('x', 'y', 'z'), skip_nans=True)
         points = points[np.isfinite(points).all(axis=1)]
@@ -94,7 +105,10 @@ class MapCache:
             self.streams.setdefault(key, deque(maxlen=1)).append((header, points, range_mask))
 
     def on_cloud(self, msg, key):
-        if self.cloud_pub.get_subscription_count() == 0:
+        if key == 'ground3d':
+            if self.cloud3d_pub.get_subscription_count() == 0:
+                return
+        elif self.cloud_pub.get_subscription_count() == 0 and self.cloud3d_pub.get_subscription_count() == 0:
             return
         self.enqueue(key, msg.header, msg)
 
@@ -126,11 +140,28 @@ class MapCache:
             relative = self.transform(points, header, 'base_link')
         except TransformException:
             return False
+        if key == 'ground3d':
+            if self.cloud3d_pub.get_subscription_count() > 0:
+                dists = np.hypot(relative[:, 0], relative[:, 1])
+                near = relative[(dists >= 0.4) & (dists <= 16.0)]
+                self.cloud3d_pub.publish(String(data=json.dumps(
+                    {'gnd': self.xyz(near, 550)}, separators=(',', ':'))))
+            return True
+        if key == 'obstacle3d':
+            if self.cloud3d_pub.get_subscription_count() > 0:
+                dists = np.hypot(relative[:, 0], relative[:, 1])
+                near = relative[(dists >= 0.35) & (dists <= 16.0)]
+                self.cloud3d_pub.publish(String(data=json.dumps(
+                    {'obs': self.xyz(near, 750)}, separators=(',', ':'))))
+            if self.cloud_pub.get_subscription_count() == 0:
+                return True
         try:
             in_map = self.transform(points, header, 'map')
         except TransformException:
             in_map = None
         if key == 'cloud3d':
+            if self.cloud_pub.get_subscription_count() == 0:
+                return True
             packet = {'preview': self.xy(relative)}
             if in_map is not None:
                 packet['map'] = self.xy(in_map)

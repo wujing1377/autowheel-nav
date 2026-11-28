@@ -2,7 +2,7 @@
 <html lang="zh-CN">
 <head>
   <meta charset="utf-8">
-  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no">
   <title>建图与导航 · 轮椅工作台</title>
   <link rel="stylesheet" href="/workbench.css">
   <script src="/roslib.min.js" defer></script>
@@ -76,22 +76,119 @@
     <section class="viewport" aria-label="建图与导航视图">
       <canvas id="map" aria-label="栅格地图、路径规划与实时扫描"></canvas>
 
-      <div class="vp-top-left">
-        <label class="layer-chip"><input type="checkbox" id="show-grid" checked><span class="sw" style="background:#64748B"></span>栅格地图</label>
-        <label class="layer-chip"><input type="checkbox" id="show-ndt-map" checked><span class="sw" style="background:#94A3B8;opacity:0.75"></span>3D 点云地图</label>
-        <label class="layer-chip"><input type="checkbox" id="show-costmap" checked><span class="sw" style="background:linear-gradient(135deg,#F59E0B,#EF4444);border-radius:99px"></span>局部代价</label>
-        <label class="layer-chip"><input type="checkbox" id="show-path" checked><span class="sw" style="background:#10B981"></span>行驶轨迹</label>
-        <label class="layer-chip"><input type="checkbox" id="show-global-plan" checked><span class="sw" style="background:#38BDF8"></span>全局路径</label>
-        <label class="layer-chip"><input type="checkbox" id="show-local-plan" checked><span class="sw" style="background:#FACC15"></span>局部路径</label>
-        <label class="layer-chip"><input type="checkbox" id="show-obs3d" checked><span class="sw" style="background:#22D3EE"></span>3D 障碍</label>
-        <label id="chip-scan-left" class="layer-chip"><input type="checkbox" id="show-scan-left" checked><span class="sw" style="background:#FB923C"></span>左 N10</label>
-        <label id="chip-scan-right" class="layer-chip"><input type="checkbox" id="show-scan-right" checked><span class="sw" style="background:#A78BFA"></span>右 N10</label>
-        <label class="layer-chip"><input type="checkbox" id="show-scan-nav" checked><span class="sw" style="background:#67E8F9"></span>C16 切片</label>
-        <label class="layer-chip"><input type="checkbox" id="show-stop-zone" checked><span class="sw" style="background:rgba(239,68,68,0.20);border:1.5px dashed #EF4444"></span>停障区</label>
-        <label class="layer-chip"><input type="checkbox" id="show-inflation-zone" checked><span class="sw" style="background:transparent;border:1.5px dashed #F59E0B"></span>膨胀区</label>
-        <span class="layer-chip" style="cursor:default;color:var(--text-secondary)"><span class="sw" style="background:#0F172A;border:1.5px solid #34D399;opacity:1"></span>车体</span>
-        <span class="layer-chip" style="cursor:default;color:var(--text-secondary)"><span class="sw" style="background:#EC4899;border-radius:99px;opacity:1"></span>目标点</span>
+      <!-- RViz-style Collapsible Grouped Display Tree (Top-Left) -->
+      <div id="rviz-panel" class="rviz-panel glass" aria-label="显示图层">
+        <button type="button" id="rviz-toggle" class="rviz-header" aria-expanded="true">
+          <span class="rviz-header-left">
+            <svg width="13" height="13" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" aria-hidden="true">
+              <path d="M8 2L14 5.5L8 9L2 5.5L8 2Z" stroke-linejoin="round"/>
+              <path d="M2 8.5L8 12L14 8.5" stroke-linecap="round" stroke-linejoin="round"/>
+              <path d="M2 11.5L8 15L14 11.5" stroke-linecap="round" stroke-linejoin="round"/>
+            </svg>
+            <span>图层</span>
+            <span id="rviz-count" class="rviz-count mono">—</span>
+          </span>
+          <span class="rviz-chev" aria-hidden="true">▾</span>
+        </button>
+
+        <div id="rviz-body" class="rviz-body">
+          <!-- Group 1: Maps -->
+          <div class="rviz-group" data-group-box="maps">
+            <div class="rviz-group-head">
+              <button type="button" class="rviz-g-toggle" aria-expanded="true" aria-label="折叠地图底图">▾</button>
+              <label class="rviz-g-label">
+                <input type="checkbox" class="rviz-g-master" data-group="maps" checked>
+                <span>地图底图</span>
+              </label>
+            </div>
+            <div class="rviz-group-items">
+              <label class="rviz-item"><input type="checkbox" id="show-grid" data-group="maps" checked><span class="sw" style="background:#64748B"></span><span>栅格地图</span></label>
+              <label class="rviz-item"><input type="checkbox" id="show-ndt-map" data-group="maps" checked><span class="sw" style="background:#94A3B8"></span><span>3D 点云地图</span></label>
+              <label class="rviz-item"><input type="checkbox" id="show-costmap" data-group="maps" checked><span class="sw" style="background:linear-gradient(135deg,#F59E0B,#EF4444);border-radius:99px"></span><span>局部代价图</span></label>
+            </div>
+          </div>
+
+          <!-- Group 2: Planning & Trajectory -->
+          <div class="rviz-group" data-group-box="planning">
+            <div class="rviz-group-head">
+              <button type="button" class="rviz-g-toggle" aria-expanded="true" aria-label="折叠规划与轨迹">▾</button>
+              <label class="rviz-g-label">
+                <input type="checkbox" class="rviz-g-master" data-group="planning" checked>
+                <span>规划与轨迹</span>
+              </label>
+            </div>
+            <div class="rviz-group-items">
+              <label class="rviz-item"><input type="checkbox" id="show-global-plan" data-group="planning" checked><span class="sw" style="background:#38BDF8"></span><span>全局路径</span></label>
+              <label class="rviz-item"><input type="checkbox" id="show-local-plan" data-group="planning" checked><span class="sw" style="background:#FACC15"></span><span>局部路径</span></label>
+              <label class="rviz-item"><input type="checkbox" id="show-path" data-group="planning" checked><span class="sw" style="background:#10B981"></span><span>行驶轨迹</span></label>
+            </div>
+          </div>
+
+          <!-- Group 3: Live Sensors -->
+          <div class="rviz-group" data-group-box="sensors">
+            <div class="rviz-group-head">
+              <button type="button" class="rviz-g-toggle" aria-expanded="true" aria-label="折叠实时传感器">▾</button>
+              <label class="rviz-g-label">
+                <input type="checkbox" class="rviz-g-master" data-group="sensors" checked>
+                <span>实时传感器</span>
+              </label>
+            </div>
+            <div class="rviz-group-items">
+              <label class="rviz-item"><input type="checkbox" id="show-obs3d" data-group="sensors" checked><span class="sw" style="background:#22D3EE"></span><span>3D 障碍点</span></label>
+              <label class="rviz-item"><input type="checkbox" id="show-scan-nav" data-group="sensors" checked><span class="sw" style="background:#67E8F9"></span><span>C16 切片</span></label>
+              <label id="chip-scan-left" class="rviz-item"><input type="checkbox" id="show-scan-left" data-group="sensors" checked><span class="sw" style="background:#FB923C"></span><span>左 N10</span></label>
+              <label id="chip-scan-right" class="rviz-item"><input type="checkbox" id="show-scan-right" data-group="sensors" checked><span class="sw" style="background:#A78BFA"></span><span>右 N10</span></label>
+            </div>
+          </div>
+
+          <!-- Group 4: Vehicle & Safety -->
+          <div class="rviz-group" data-group-box="safety">
+            <div class="rviz-group-head">
+              <button type="button" class="rviz-g-toggle" aria-expanded="true" aria-label="折叠车体与安全">▾</button>
+              <label class="rviz-g-label">
+                <input type="checkbox" class="rviz-g-master" data-group="safety" checked>
+                <span>车体与安全</span>
+              </label>
+            </div>
+            <div class="rviz-group-items">
+              <label class="rviz-item"><input type="checkbox" id="show-stop-zone" data-group="safety" checked><span class="sw" style="background:rgba(239,68,68,0.22);border:1.5px dashed #EF4444"></span><span>硬停区</span></label>
+              <label class="rviz-item"><input type="checkbox" id="show-slow-zone" data-group="safety" checked><span class="sw" style="background:rgba(245,158,11,0.12);border:1.5px dashed #F59E0B"></span><span>减速区</span></label>
+              <label class="rviz-item"><input type="checkbox" id="show-inflation-zone" data-group="safety"><span class="sw" style="background:transparent;border:1.5px dotted #F59E0B"></span><span>膨胀区</span></label>
+              <label class="rviz-item"><input type="checkbox" id="show-chase3d" data-group="safety" checked><span class="sw" style="background:linear-gradient(135deg,#38BDF8,#FB7185)"></span><span>3D 追尾视图</span></label>
+            </div>
+          </div>
+        </div>
       </div>
+
+      <!-- 3D Racing Chase-Cam Auxiliary PiP (Top-Right) -->
+      <div id="chase-pip" class="chase-pip glass" aria-label="3D 追尾点云视图">
+        <div class="chase-head">
+          <button type="button" id="chase-collapse-btn" class="chase-title-btn" title="折叠或展开 3D 视图">
+            <span class="dot cyan"></span>
+            <span>3D 追尾</span>
+          </button>
+          <div class="chase-tools">
+            <button type="button" id="chase-toggle-obs" class="chase-mini active" title="显示障碍点云">障碍</button>
+            <button type="button" id="chase-toggle-gnd" class="chase-mini active" title="显示地面点云">地面</button>
+            <button type="button" id="chase-reset" class="chase-icon" title="复位赛车视角" aria-label="复位视角">↺</button>
+            <button type="button" id="chase-expand" class="chase-icon" title="放大或还原" aria-label="切换大小">⤢</button>
+            <button type="button" id="chase-close" class="chase-icon" title="收起 3D 视图" aria-label="收起">×</button>
+          </div>
+        </div>
+        <div class="chase-canvas-wrap">
+          <canvas id="chase-3d" aria-label="三维分割点云与轮椅模型"></canvas>
+          <div class="chase-legend">
+            <span><i style="background:#38BDF8"></i>地面</span>
+            <span><i style="background:#FBBF24"></i>矮障</span>
+            <span><i style="background:#FB7185"></i>障碍</span>
+            <span><i style="background:#A78BFA"></i>悬空</span>
+          </div>
+        </div>
+      </div>
+      <button type="button" id="chase-open-pill" class="chase-open-pill glass" hidden>
+        <span class="dot cyan"></span>
+        <span>3D 视角</span>
+      </button>
 
       <div class="vp-bottom-left">
         <div class="scale-pill glass mono"><span id="scale-bar" class="scale-bar-line"></span><span id="scale-text">1 m</span></div>
@@ -103,6 +200,9 @@
         </div>
       </div>
 
+      <!-- Context Tool Hint above Toolbelt -->
+      <div id="tool-hint-pill" class="tool-hint-pill glass" hidden></div>
+
       <div class="nav-toolbelt glass" role="toolbar" aria-label="地图工具">
         <button type="button" class="tool-btn active" id="mode-view">浏览</button>
         <button type="button" class="tool-btn" id="mode-initial" hidden>初始位姿</button>
@@ -111,8 +211,16 @@
         <button type="button" class="tool-btn" id="mode-waypoints">多点</button>
       </div>
 
-      <div class="vp-bottom-right">
-        <button type="button" id="center" class="vp-fab glass" title="回到车体" aria-label="回到车体">
+      <!-- Zoom + Follow/Center FAB Stack (Bottom-Right) -->
+      <div class="vp-bottom-right vp-fab-stack">
+        <button type="button" id="m-estop" class="vp-fab m-estop-fab" title="紧急停车" aria-label="紧急停车">急停</button>
+        <button type="button" id="m-release-estop" class="vp-fab m-estop-fab release" title="解除急停" aria-label="解除急停" hidden>解除</button>
+        <div class="vp-zoom-group glass">
+          <button type="button" id="zoom-in" class="vp-fab-item" title="放大" aria-label="放大地图">+</button>
+          <div class="vp-zoom-div"></div>
+          <button type="button" id="zoom-out" class="vp-fab-item" title="缩小" aria-label="缩小地图">−</button>
+        </div>
+        <button type="button" id="center" class="vp-fab glass active-follow" title="跟随车体 / 回到车体" aria-label="回到并跟随车体">
           <svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5">
             <circle cx="8" cy="8" r="4.5"/><path d="M8 1.5V3.5M8 12.5V14.5M1.5 8H3.5M12.5 8H14.5" stroke-linecap="round"/>
           </svg>

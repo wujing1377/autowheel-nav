@@ -1,5 +1,6 @@
 import { act, byId, poll, showMessage } from './workbench.js';
 import { updateTelemetry } from './telemetry.js';
+import { attachMapGestures } from './map-gestures.js';
 
 const canvas = byId('map');
 const ctx = canvas.getContext('2d');
@@ -524,18 +525,16 @@ function draw(now) {
   requestAnimationFrame(draw);
 }
 
-canvas.addEventListener('pointerdown', event => {
-  drag = [event.clientX, event.clientY, ...center];
-  canvas.setPointerCapture(event.pointerId);
+const calGestures = attachMapGestures(canvas, {
+  minPpm: 13,
+  maxPpm: 170,
+  getCenter: () => center,
+  setCenter: c => { center = c; },
+  getPpm: () => ppm,
+  setPpm: p => { ppm = p; },
 });
-canvas.addEventListener('pointermove', event => {
-  if (drag) center = [drag[2] - (event.clientX - drag[0]) / ppm, drag[3] + (event.clientY - drag[1]) / ppm];
-});
-canvas.addEventListener('lostpointercapture', () => { drag = null; });
-canvas.addEventListener('wheel', event => {
-  event.preventDefault();
-  ppm = Math.max(13, Math.min(170, ppm * Math.exp(-event.deltaY * .001)));
-}, { passive: false });
+byId('zoom-in')?.addEventListener('click', () => calGestures.zoomBy(1.32));
+byId('zoom-out')?.addEventListener('click', () => calGestures.zoomBy(1 / 1.32));
 byId('center').onclick = () => { center = pose ? pose.slice(0, 2) : [0, 0]; };
 
 async function submit(action, options = {}) {

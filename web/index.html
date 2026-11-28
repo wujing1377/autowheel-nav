@@ -137,7 +137,12 @@
         </div>
       </div>
 
-      <div class="vp-bottom-right">
+      <div class="vp-bottom-right vp-fab-stack">
+        <div class="vp-zoom-group glass">
+          <button type="button" id="zoom-in" class="vp-fab-item" title="放大" aria-label="放大地图">+</button>
+          <div class="vp-zoom-div"></div>
+          <button type="button" id="zoom-out" class="vp-fab-item" title="缩小" aria-label="缩小地图">−</button>
+        </div>
         <button type="button" id="center" class="vp-fab glass" title="回到车体" aria-label="回到车体">
           <svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5">
             <circle cx="8" cy="8" r="4.5"/><path d="M8 1.5V3.5M8 12.5V14.5M1.5 8H3.5M12.5 8H14.5" stroke-linecap="round"/>

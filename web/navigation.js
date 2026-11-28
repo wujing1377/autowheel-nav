@@ -1,5 +1,7 @@
 import { act, byId, poll, showMessage } from './workbench.js';
 import { updateTelemetry } from './telemetry.js';
+import { attachMapGestures } from './map-gestures.js';
+import { createChaseView3D } from './chase-view3d.js';
 
 const canvas = byId('map');
 const ctx = canvas.getContext('2d');
@@ -17,10 +19,11 @@ let inflationRadius = 0.85;
 let center = [0, 0];
 let centeredOnce = false;
 let centeredOnMap = false;
+let followVehicle = true;
 const ZERO_STAMP = { sec: 0, nanosec: 0 };
 let ppm = 32;
 let tool = 'view';
-let drag = null;
+let toolAnchor = null;
 let dragPose = null;
 let initialArrow = null;
 let initProgress = null;
@@ -34,10 +37,185 @@ let trajectory = [];
 let mapLayer = { etag: '', info: null, img: null };
 let costmapLayer = { info: null, img: null };
 let navStatusText = '待命';
-let collisionStop = false;
+let collisionAction = 0; // 0=none, 1=stop, 2=slowdown, 3=approach
 let activeTab = 'nav';
 
 let goalPub, waypointsPub, initialPosePub, cancelNavPub, joyReleasePub, stopService;
+let cloud3dSub = null;
+let cloud3dSubscribed = false;
+
+const isMobileViewport = () => window.matchMedia('(max-width: 820px)').matches;
+
+// ---- 3D Chase-Cam PiP Setup ----
+const chaseCanvas = byId('chase-3d');
+const chasePip = byId('chase-pip');
+const chaseOpenPill = byId('chase-open-pill');
+const chase3d = chaseCanvas ? createChaseView3D(chaseCanvas) : null;
+let chaseVisible = !isMobileViewport();
+let chaseExpanded = false;
+let chaseShowObs = true;
+let chaseShowGnd = true;
+
+function syncCloud3dSubscription() {
+  if (!cloud3dSub) return;
+  const shouldSub = Boolean(chaseVisible && rosConnected);
+  if (shouldSub && !cloud3dSubscribed) {
+    cloud3dSub.subscribe(msg => {
+      try {
+        chase3d?.setCloud(JSON.parse(msg.data));
+      } catch (_err) {}
+    });
+    cloud3dSubscribed = true;
+  } else if (!shouldSub && cloud3dSubscribed) {
+    try { cloud3dSub.unsubscribe(); } catch (_err) {}
+    cloud3dSubscribed = false;
+  }
+}
+
+function setChaseVisible(next, fromTree = false) {
+  chaseVisible = Boolean(next);
+  if (chaseVisible && isMobileViewport() && !rvizCollapsed) {
+    setRvizCollapsed(true);
+  }
+  if (chasePip) chasePip.hidden = !chaseVisible;
+  if (chaseOpenPill) chaseOpenPill.hidden = chaseVisible;
+  chase3d?.setVisible(chaseVisible);
+  const cb = byId('show-chase3d');
+  if (cb && !fromTree) {
+    cb.checked = chaseVisible;
+    syncRvizTreeState();
+  }
+  syncCloud3dSubscription();
+}
+
+// ---- RViz Grouped Display Tree ----
+const LAYER_STORAGE_KEY = 'nav_car_layers_v1';
+const rvizPanel = byId('rviz-panel');
+const rvizBody = byId('rviz-body');
+const rvizToggle = byId('rviz-toggle');
+let rvizCollapsed = isMobileViewport();
+
+function setRvizCollapsed(collapsed) {
+  rvizCollapsed = Boolean(collapsed);
+  if (!rvizCollapsed && isMobileViewport() && chaseVisible) {
+    setChaseVisible(false);
+  }
+  rvizPanel?.classList.toggle('collapsed', rvizCollapsed);
+  if (rvizBody) rvizBody.hidden = rvizCollapsed;
+  rvizToggle?.setAttribute('aria-expanded', String(!rvizCollapsed));
+}
+
+function saveLayerPrefs() {
+  try {
+    const prefs = {};
+    document.querySelectorAll('.rviz-item input[type="checkbox"]').forEach(cb => {
+      if (cb.id) prefs[cb.id] = cb.checked;
+    });
+    localStorage.setItem(LAYER_STORAGE_KEY, JSON.stringify(prefs));
+  } catch (_err) {}
+}
+
+function loadLayerPrefs() {
+  try {
+    const raw = localStorage.getItem(LAYER_STORAGE_KEY);
+    if (!raw) return;
+    const prefs = JSON.parse(raw);
+    document.querySelectorAll('.rviz-item input[type="checkbox"]').forEach(cb => {
+      if (cb.id && typeof prefs[cb.id] === 'boolean') cb.checked = prefs[cb.id];
+    });
+  } catch (_err) {}
+}
+
+function syncRvizTreeState() {
+  const groups = new Set();
+  let totalVisible = 0;
+  let totalChecked = 0;
+  document.querySelectorAll('.rviz-item input[type="checkbox"]').forEach(cb => {
+    const g = cb.dataset.group;
+    if (g) groups.add(g);
+    const row = cb.closest('.rviz-item');
+    if (row && !row.hidden) {
+      totalVisible++;
+      if (cb.checked) totalChecked++;
+    }
+  });
+  groups.forEach(g => {
+    const master = document.querySelector(`.rviz-g-master[data-group="${g}"]`);
+    if (!master) return;
+    const items = [...document.querySelectorAll(`.rviz-item input[data-group="${g}"]`)]
+      .filter(cb => !cb.closest('.rviz-item')?.hidden);
+    const onCount = items.filter(cb => cb.checked).length;
+    master.checked = items.length > 0 && onCount === items.length;
+    master.indeterminate = onCount > 0 && onCount < items.length;
+  });
+  const countEl = byId('rviz-count');
+  if (countEl) countEl.textContent = `${totalChecked}/${totalVisible}`;
+}
+
+loadLayerPrefs();
+setRvizCollapsed(rvizCollapsed);
+// On desktop respect saved show-chase3d; on mobile start collapsed to keep map unobstructed
+setChaseVisible(isMobileViewport() ? false : (byId('show-chase3d')?.checked !== false), true);
+if (byId('show-chase3d')) byId('show-chase3d').checked = chaseVisible;
+syncRvizTreeState();
+
+rvizToggle?.addEventListener('click', () => setRvizCollapsed(!rvizCollapsed));
+
+document.querySelectorAll('.rviz-g-toggle').forEach(btn => {
+  btn.addEventListener('click', () => {
+    const box = btn.closest('.rviz-group');
+    const items = box?.querySelector('.rviz-group-items');
+    if (!items) return;
+    const nextCollapsed = !items.hidden;
+    items.hidden = nextCollapsed;
+    box.classList.toggle('collapsed', nextCollapsed);
+    btn.setAttribute('aria-expanded', String(!nextCollapsed));
+  });
+});
+
+document.querySelectorAll('.rviz-g-master').forEach(master => {
+  master.addEventListener('change', () => {
+    const g = master.dataset.group;
+    const checked = master.checked;
+    document.querySelectorAll(`.rviz-item input[data-group="${g}"]`).forEach(cb => {
+      if (cb.closest('.rviz-item')?.hidden) return;
+      cb.checked = checked;
+      if (cb.id === 'show-chase3d') setChaseVisible(checked, true);
+    });
+    syncRvizTreeState();
+    saveLayerPrefs();
+  });
+});
+
+document.querySelectorAll('.rviz-item input[type="checkbox"]').forEach(cb => {
+  cb.addEventListener('change', () => {
+    if (cb.id === 'show-chase3d') setChaseVisible(cb.checked, true);
+    syncRvizTreeState();
+    saveLayerPrefs();
+  });
+});
+
+// Chase-Cam PiP header buttons
+byId('chase-close')?.addEventListener('click', () => setChaseVisible(false));
+byId('chase-collapse-btn')?.addEventListener('click', () => setChaseVisible(false));
+byId('chase-open-pill')?.addEventListener('click', () => setChaseVisible(true));
+byId('chase-reset')?.addEventListener('click', () => chase3d?.resetCamera());
+byId('chase-expand')?.addEventListener('click', () => {
+  chaseExpanded = !chaseExpanded;
+  chasePip?.classList.toggle('expanded', chaseExpanded);
+  const btn = byId('chase-expand');
+  if (btn) btn.textContent = chaseExpanded ? '⤡' : '⤢';
+});
+byId('chase-toggle-obs')?.addEventListener('click', () => {
+  chaseShowObs = !chaseShowObs;
+  byId('chase-toggle-obs')?.classList.toggle('active', chaseShowObs);
+  chase3d?.setFilters({ obs: chaseShowObs });
+});
+byId('chase-toggle-gnd')?.addEventListener('click', () => {
+  chaseShowGnd = !chaseShowGnd;
+  byId('chase-toggle-gnd')?.classList.toggle('active', chaseShowGnd);
+  chase3d?.setFilters({ gnd: chaseShowGnd });
+});
 
 const healthLabels = {
   waiting: '等待定位',
@@ -47,6 +225,17 @@ const healthLabels = {
   lost: '丢失',
   relocalizing: '重定位',
 };
+
+const toolHints = {
+  initial: '在地图按住并拖动设定初始位置与朝向 · 双指可缩放',
+  goal: '在地图按住并拖动设定单点目标与朝向 · 双指可缩放',
+  waypoints: '依次拖动添加多个路径点，完成后点击「出发」',
+};
+
+function setFollowVehicle(next) {
+  followVehicle = Boolean(next);
+  byId('center')?.classList.toggle('active-follow', followVehicle);
+}
 
 function setInspectorTab(tab) {
   activeTab = tab;
@@ -103,6 +292,17 @@ function syncSafetyUi(settings = {}) {
   if (settings.inflation_radius !== undefined) {
     inflationRadius = Math.max(0.25, Math.min(1.20, Number(settings.inflation_radius) || 0.85));
   }
+  chase3d?.setSafety(stopFrontM, collisionAction);
+}
+
+function syncEstopButtons(latched) {
+  const isLatched = Boolean(latched);
+  byId('estop').hidden = isLatched;
+  byId('release-estop').hidden = !isLatched;
+  const mStop = byId('m-estop');
+  const mRel = byId('m-release-estop');
+  if (mStop) mStop.hidden = isLatched;
+  if (mRel) mRel.hidden = !isLatched;
 }
 
 function connect(port) {
@@ -114,9 +314,10 @@ function connect(port) {
   ros = new ROSLIB.Ros({ url: url.origin });
   ros.on('connection', () => {
     rosConnected = true;
+    syncCloud3dSubscription();
     if (state) maybeAutoGnss(state);
   });
-  ros.on('close', () => { rosConnected = false; });
+  ros.on('close', () => { rosConnected = false; cloud3dSubscribed = false; });
   ros.on('error', () => { rosConnected = false; });
 
   goalPub = new ROSLIB.Topic({ ros, name: '/web/goal_pose', messageType: 'geometry_msgs/PoseStamped' });
@@ -125,6 +326,7 @@ function connect(port) {
   cancelNavPub = new ROSLIB.Topic({ ros, name: '/web/cancel_navigation', messageType: 'std_msgs/Empty' });
   joyReleasePub = new ROSLIB.Topic({ ros, name: '/joy/release', messageType: 'std_msgs/Empty' });
   stopService = new ROSLIB.Service({ ros, name: '/vehicle/stop', serviceType: 'std_srvs/srv/SetBool' });
+  cloud3dSub = new ROSLIB.Topic({ ros, name: '/web/cloud3d', messageType: 'std_msgs/String', queue_length: 1 });
 
   for (const pub of [goalPub, waypointsPub, initialPosePub, cancelNavPub, joyReleasePub]) pub.advertise();
 
@@ -152,10 +354,19 @@ function connect(port) {
     byId('nav-status').textContent = navStatusText;
   });
   new ROSLIB.Topic({ ros, name: '/collision_monitor_state', messageType: 'nav2_msgs/CollisionMonitorState' }).subscribe(msg => {
-    collisionStop = msg.action_type === 1;
+    collisionAction = Number(msg.action_type) || 0;
     const badge = byId('collision-status');
-    badge.textContent = collisionStop ? '停障触发' : '安全';
-    badge.className = collisionStop ? 'err' : 'ok';
+    if (collisionAction === 1) {
+      badge.textContent = '停障触发';
+      badge.className = 'err';
+    } else if (collisionAction === 2 || collisionAction === 3) {
+      badge.textContent = '减速避障';
+      badge.className = 'warn';
+    } else {
+      badge.textContent = '安全';
+      badge.className = 'ok';
+    }
+    chase3d?.setSafety(stopFrontM, collisionAction);
   });
   new ROSLIB.Topic({ ros, name: '/ndt/initialization_progress', messageType: 'std_msgs/String' }).subscribe(msg => {
     try {
@@ -165,8 +376,7 @@ function connect(port) {
     }
   });
   new ROSLIB.Topic({ ros, name: '/vehicle/stop_latched', messageType: 'std_msgs/Bool' }).subscribe(msg => {
-    byId('estop').hidden = Boolean(msg.data);
-    byId('release-estop').hidden = !msg.data;
+    syncEstopButtons(msg.data);
   });
 }
 
@@ -197,7 +407,7 @@ async function fetchGridLayer() {
 }
 
 async function fetchCostmapLayer() {
-  if (!byId('show-costmap').checked) return;
+  if (!byId('show-costmap')?.checked) return;
   try {
     const res = await fetch('/map_layer/local.png');
     if (res.status !== 200) return;
@@ -250,11 +460,17 @@ function setTool(next) {
   }
   tool = next;
   for (const name of ['view', 'initial', 'goal', 'waypoints']) {
-    byId('mode-' + name).classList.toggle('active', tool === name);
+    byId('mode-' + name)?.classList.toggle('active', tool === name);
   }
   byId('btn-drag-init')?.classList.toggle('active', tool === 'initial');
   canvas.style.cursor = tool === 'view' ? 'grab' : 'crosshair';
   byId('waypoint-actions').hidden = tool !== 'waypoints' && !waypoints.length;
+  const hintPill = byId('tool-hint-pill');
+  if (hintPill) {
+    const text = toolHints[tool] || '';
+    hintPill.hidden = !text;
+    hintPill.textContent = text;
+  }
 }
 
 function updateWaypointUi() {
@@ -286,6 +502,7 @@ function update(next) {
     localPlan = [];
     centeredOnce = false;
     centeredOnMap = false;
+    setFollowVehicle(true);
     initialArrow = null;
     initProgress = null;
     locExpanded = false;
@@ -328,7 +545,7 @@ function update(next) {
     : (state.fused_pose && state.ndt_health !== 'waiting' ? state.fused_pose : null);
   if (displayPose) {
     pose = displayPose;
-    if (!centeredOnce) {
+    if (!centeredOnce || followVehicle) {
       center = pose.slice(0, 2);
       centeredOnce = true;
     }
@@ -348,6 +565,7 @@ function update(next) {
   if (chipLeft) chipLeft.hidden = !active.includes('n10');
   const chipRight = byId('chip-scan-right');
   if (chipRight) chipRight.hidden = !active.includes('n10_right');
+  syncRvizTreeState();
 
   // Dedicated Localization Card (navigation mode only)
   const locCard = byId('loc-card');
@@ -598,8 +816,7 @@ function drawWheelchair(x, y, px, py, yaw) {
   ctx.translate(x(px), y(py));
   ctx.rotate(-yaw);
 
-  if (byId('show-inflation-zone')?.checked !== false) {
-    // 1. Euclidean costmap inflation envelope around physical footprint [-0.28..0.78, -0.30..0.30]
+  if (byId('show-inflation-zone')?.checked) {
     const infR = Math.max(0.05, inflationRadius) * ppm;
     ctx.save();
     ctx.beginPath();
@@ -610,32 +827,41 @@ function drawWheelchair(x, y, px, py, yaw) {
       0.60 * ppm + 2 * infR,
       infR,
     );
-    ctx.fillStyle = 'rgba(245, 158, 11, 0.045)';
+    ctx.fillStyle = 'rgba(245, 158, 11, 0.04)';
     ctx.fill();
-    ctx.strokeStyle = 'rgba(245, 158, 11, 0.65)';
-    ctx.lineWidth = 1.3;
-    ctx.setLineDash([5, 4]);
+    ctx.strokeStyle = 'rgba(245, 158, 11, 0.55)';
+    ctx.lineWidth = 1.2;
+    ctx.setLineDash([4, 4]);
     ctx.stroke();
     ctx.restore();
   }
 
-  if (byId('show-stop-zone')?.checked !== false) {
-    // 2. CollisionMonitor PolygonStop hard-stop envelope [-0.53..stopFrontM, -0.50..0.50]
+  if (byId('show-slow-zone')?.checked) {
+    const slowFront = Math.max(1.35, stopFrontM + 0.25);
+    const activeSlow = collisionAction === 2 || collisionAction === 3;
     ctx.save();
-    ctx.fillStyle = collisionStop ? 'rgba(239, 68, 68, 0.24)' : 'rgba(239, 68, 68, 0.07)';
-    ctx.strokeStyle = collisionStop ? '#F87171' : 'rgba(239, 68, 68, 0.85)';
-    ctx.lineWidth = collisionStop ? 2.0 : 1.5;
-    if (!collisionStop) ctx.setLineDash([6, 4]);
-    const stopX = -0.53 * ppm;
-    const stopY = -0.50 * ppm;
-    const stopW = (stopFrontM + 0.53) * ppm;
-    const stopH = 1.00 * ppm;
-    ctx.fillRect(stopX, stopY, stopW, stopH);
-    ctx.strokeRect(stopX, stopY, stopW, stopH);
+    ctx.fillStyle = activeSlow ? 'rgba(245, 158, 11, 0.16)' : 'rgba(245, 158, 11, 0.03)';
+    ctx.strokeStyle = activeSlow ? '#FBBF24' : 'rgba(245, 158, 11, 0.48)';
+    ctx.lineWidth = activeSlow ? 1.8 : 1.1;
+    if (!activeSlow) ctx.setLineDash([5, 4]);
+    ctx.fillRect(-0.60 * ppm, -0.58 * ppm, (slowFront + 0.60) * ppm, 1.16 * ppm);
+    ctx.strokeRect(-0.60 * ppm, -0.58 * ppm, (slowFront + 0.60) * ppm, 1.16 * ppm);
     ctx.restore();
   }
 
-  // 3. Physical wheelchair body footprint [-0.28..0.78, -0.30..0.30]
+  if (byId('show-stop-zone')?.checked) {
+    const activeStop = collisionAction === 1;
+    ctx.save();
+    ctx.fillStyle = activeStop ? 'rgba(239, 68, 68, 0.24)' : 'rgba(239, 68, 68, 0.07)';
+    ctx.strokeStyle = activeStop ? '#F87171' : 'rgba(239, 68, 68, 0.85)';
+    ctx.lineWidth = activeStop ? 2.0 : 1.4;
+    if (!activeStop) ctx.setLineDash([6, 4]);
+    ctx.fillRect(-0.53 * ppm, -0.50 * ppm, (stopFrontM + 0.53) * ppm, 1.00 * ppm);
+    ctx.strokeRect(-0.53 * ppm, -0.50 * ppm, (stopFrontM + 0.53) * ppm, 1.00 * ppm);
+    ctx.restore();
+  }
+
+  // Physical wheelchair body footprint [-0.28..0.78, -0.30..0.30]
   ctx.fillStyle = '#0F172A';
   ctx.strokeStyle = '#34D399';
   ctx.lineWidth = 1.8;
@@ -656,6 +882,13 @@ function drawWheelchair(x, y, px, py, yaw) {
   ctx.restore();
 }
 
+function pickScaleMeters(curPpm) {
+  for (const m of [0.5, 1, 2, 5, 10]) {
+    if (m * curPpm >= 34) return m;
+  }
+  return 10;
+}
+
 function draw(now) {
   const { clientWidth: width, clientHeight: height } = canvas;
   if (width && height) {
@@ -669,16 +902,16 @@ function draw(now) {
     const x = m => width / 2 + (m - center[0]) * ppm;
     const y = m => height / 2 - (m - center[1]) * ppm;
 
-    if (byId('show-grid').checked) drawGridLayer(mapLayer, x, y, 0.94);
+    if (byId('show-grid')?.checked) drawGridLayer(mapLayer, x, y, 0.94);
 
     ctx.strokeStyle = 'rgba(255, 255, 255, 0.032)';
     ctx.lineWidth = 1;
     ctx.beginPath();
-    const step = ppm < 16 ? 2 : 1;
-    for (let m = Math.floor((center[0] - width / (2 * ppm)) / step) * step; x(m) <= width; m += step) {
+    const gridStep = ppm < 14 ? 5 : ppm < 22 ? 2 : 1;
+    for (let m = Math.floor((center[0] - width / (2 * ppm)) / gridStep) * gridStep; x(m) <= width; m += gridStep) {
       ctx.moveTo(x(m), 0); ctx.lineTo(x(m), height);
     }
-    for (let m = Math.floor((center[1] - height / (2 * ppm)) / step) * step; y(m) >= 0; m += step) {
+    for (let m = Math.floor((center[1] - height / (2 * ppm)) / gridStep) * gridStep; y(m) >= 0; m += gridStep) {
       ctx.moveTo(0, y(m)); ctx.lineTo(width, y(m));
     }
     ctx.stroke();
@@ -708,72 +941,65 @@ function draw(now) {
     if (dragPose) drawArrowPose(x, y, dragPose[0], dragPose[1], dragPose[2], tool === 'initial' ? '#F59E0B' : '#EC4899');
     if (pose) drawWheelchair(x, y, pose[0], pose[1], pose[2]);
 
-    byId('scale-bar').style.width = Math.min(84, Math.max(24, step * ppm)) + 'px';
-    byId('scale-text').textContent = step + ' m';
+    const scaleM = pickScaleMeters(ppm);
+    byId('scale-bar').style.width = Math.min(92, Math.max(28, scaleM * ppm)) + 'px';
+    byId('scale-text').textContent = `${scaleM} m`;
   }
   requestAnimationFrame(draw);
 }
 
-canvas.addEventListener('pointerdown', event => {
-  const rect = canvas.getBoundingClientRect();
-  const cx = event.clientX - rect.left;
-  const cy = event.clientY - rect.top;
-  if (tool === 'view') {
-    drag = { cx: event.clientX, cy: event.clientY, center: [...center] };
-  } else {
+// ---- Unified Multi-Touch + Pinch + Wheel Gestures ----
+const gestures = attachMapGestures(canvas, {
+  minPpm: 8,
+  maxPpm: 170,
+  getCenter: () => center,
+  setCenter: c => { center = c; },
+  getPpm: () => ppm,
+  setPpm: p => { ppm = p; },
+  isViewMode: () => tool === 'view',
+  onUserPan: () => setFollowVehicle(false),
+  onToolDown: (cx, cy) => {
     const [wx, wy] = canvasToWorld(cx, cy);
+    toolAnchor = { wx, wy };
     dragPose = [wx, wy, pose ? pose[2] : 0];
-    drag = { wx, wy, cx, cy };
-  }
-  canvas.setPointerCapture(event.pointerId);
+  },
+  onToolMove: (cx, cy) => {
+    if (!toolAnchor) return;
+    const [wx, wy] = canvasToWorld(cx, cy);
+    if (Math.hypot(wx - toolAnchor.wx, wy - toolAnchor.wy) > 0.08) {
+      dragPose = [toolAnchor.wx, toolAnchor.wy, Math.atan2(wy - toolAnchor.wy, wx - toolAnchor.wx)];
+    }
+  },
+  onToolCancel: () => {
+    toolAnchor = null;
+    dragPose = null;
+  },
+  onToolUp: () => {
+    const current = dragPose;
+    toolAnchor = null;
+    dragPose = null;
+    if (!current) return;
+    const [wx, wy, wyaw] = current;
+    if (tool === 'initial' && initialPosePub) {
+      publishInitialPose(wx, wy, wyaw, 1.5, 0.26);
+      locExpanded = false;
+      setTool('view');
+    } else if (tool === 'goal' && goalPub) {
+      if (joyReleasePub && state?.environment?.joy_state === 'awaiting_start') joyReleasePub.publish({});
+      waypoints.length = 0;
+      updateWaypointUi();
+      lastGoal = [wx, wy, wyaw];
+      goalPub.publish({
+        header: { frame_id: 'map', stamp: ZERO_STAMP },
+        pose: { position: { x: wx, y: wy, z: 0 }, orientation: quatOf(wyaw) },
+      });
+      setTool('view');
+    } else if (tool === 'waypoints') {
+      waypoints.push([wx, wy, wyaw]);
+      updateWaypointUi();
+    }
+  },
 });
-
-canvas.addEventListener('pointermove', event => {
-  if (!drag) return;
-  if (tool === 'view') {
-    center = [drag.center[0] - (event.clientX - drag.cx) / ppm, drag.center[1] + (event.clientY - drag.cy) / ppm];
-    return;
-  }
-  const rect = canvas.getBoundingClientRect();
-  const [wx, wy] = canvasToWorld(event.clientX - rect.left, event.clientY - rect.top);
-  if (Math.hypot(wx - drag.wx, wy - drag.wy) > 0.08) {
-    dragPose = [drag.wx, drag.wy, Math.atan2(wy - drag.wy, wx - drag.wx)];
-  }
-});
-
-canvas.addEventListener('pointerup', event => {
-  if (!drag) return;
-  const current = dragPose;
-  drag = null;
-  dragPose = null;
-  if (tool === 'view' || !current) return;
-  const [wx, wy, wyaw] = current;
-  if (tool === 'initial' && initialPosePub) {
-    publishInitialPose(wx, wy, wyaw, 1.5, 0.26);
-    locExpanded = false;
-    setTool('view');
-  } else if (tool === 'goal' && goalPub) {
-    if (joyReleasePub && state?.environment?.joy_state === 'awaiting_start') joyReleasePub.publish({});
-    waypoints.length = 0;
-    updateWaypointUi();
-    lastGoal = [wx, wy, wyaw];
-    goalPub.publish({
-      header: { frame_id: 'map', stamp: ZERO_STAMP },
-      pose: { position: { x: wx, y: wy, z: 0 }, orientation: quatOf(wyaw) },
-    });
-    setTool('view');
-  } else if (tool === 'waypoints') {
-    waypoints.push([wx, wy, wyaw]);
-    updateWaypointUi();
-  }
-  canvas.releasePointerCapture(event.pointerId);
-});
-
-canvas.addEventListener('lostpointercapture', () => { drag = null; dragPose = null; });
-canvas.addEventListener('wheel', event => {
-  event.preventDefault();
-  ppm = Math.max(8, Math.min(160, ppm * Math.exp(-event.deltaY * 0.001)));
-}, { passive: false });
 
 async function submit(action, options = {}) {
   if (requested) return;
@@ -803,17 +1029,27 @@ byId('btn-gnss-init').onclick = () => {
     setTool('view');
   }
 };
-byId('center').onclick = () => { if (pose) center = pose.slice(0, 2); };
+byId('zoom-in')?.addEventListener('click', () => gestures.zoomBy(1.32));
+byId('zoom-out')?.addEventListener('click', () => gestures.zoomBy(1 / 1.32));
+byId('center').onclick = () => {
+  if (pose) center = pose.slice(0, 2);
+  setFollowVehicle(true);
+};
 byId('finish').onclick = () => submit('stop');
 byId('auth-nav').onclick = () => { if (joyReleasePub) joyReleasePub.publish({}); };
 byId('cancel-nav').onclick = () => { if (cancelNavPub) cancelNavPub.publish({}); };
-byId('estop').onclick = () => {
+
+function triggerEstop() {
   if (cancelNavPub) cancelNavPub.publish({});
   if (stopService) stopService.callService(new ROSLIB.ServiceRequest({ data: true }), () => {});
-};
-byId('release-estop').onclick = () => {
+}
+function releaseEstop() {
   if (stopService) stopService.callService(new ROSLIB.ServiceRequest({ data: false }), () => {});
-};
+}
+byId('estop').onclick = triggerEstop;
+byId('release-estop').onclick = releaseEstop;
+byId('m-estop')?.addEventListener('click', triggerEstop);
+byId('m-release-estop')?.addEventListener('click', releaseEstop);
 
 function currentNavSettings() {
   return {
