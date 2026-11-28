@@ -67,6 +67,11 @@ public:
     core_max_iterations_ = declare_parameter<int>("ndt.max_iterations", 30);
     core_particles_ = declare_parameter<int>("initial_pose_estimation.particles_num", 200);
     core_startup_trials_ = declare_parameter<int>("initial_pose_estimation.n_startup_trials", 100);
+    init_z_stddev_floor_ = declare_parameter<double>("initial_pose_estimation.z_stddev_floor", 0.15);
+    init_rp_stddev_floor_ = declare_parameter<double>("initial_pose_estimation.rp_stddev_floor", 0.05);
+    required_distance_ = declare_parameter<double>("sensor_points.required_distance", 3.0);
+    tracking_distance_tolerance_ = declare_parameter<double>(
+      "validation.initial_to_result_distance_tolerance_m", 1.5);
     core_score_type_ = declare_parameter<int>("score_estimation.converged_param_type", 1);
     core_tp_threshold_ = declare_parameter<double>("score_estimation.converged_param_transform_probability", 3.0);
     core_nvtl_threshold_ = declare_parameter<double>("score_estimation.converged_param_nearest_voxel_transformation_likelihood", 2.3);
@@ -588,6 +593,11 @@ private:
       }
       if (initial_covariance_[0] == 0.0) { initial_covariance_[0] = 0.25; }
       if (initial_covariance_[7] == 0.0) { initial_covariance_[7] = 0.25; }
+      // Align with Autoware pose_initializer gnss_particle_covariance: ensure non-zero z/roll/pitch
+      // sampling spread so TPE tolerates campus slopes and residual tilt.
+      initial_covariance_[14] = std::max(initial_covariance_[14], init_z_stddev_floor_ * init_z_stddev_floor_);
+      initial_covariance_[21] = std::max(initial_covariance_[21], init_rp_stddev_floor_ * init_rp_stddev_floor_);
+      initial_covariance_[28] = std::max(initial_covariance_[28], init_rp_stddev_floor_ * init_rp_stddev_floor_);
       set_map_odom(p.position.x, p.position.y, yaw, ox, oy, oyaw);
       x_ = p.position.x;
       y_ = p.position.y;
@@ -739,12 +749,14 @@ private:
   };
 
   // Lightweight Autoware map_height_fitter: estimate base_link z on the pointcloud map at (rx, ry).
+  // Search radius 7.0 m exceeds C16's ~5.0 m lowest-beam ground blind spot so stationary map origins
+  // still capture the ground ring instead of picking wall/tree points.
   double estimate_map_ground_z(double rx, double ry) const
   {
     if (!map_ || map_->empty()) { return 0.0; }
     std::vector<float> zs;
-    zs.reserve(256);
-    constexpr double kSearchR2 = 3.5 * 3.5;
+    zs.reserve(512);
+    constexpr double kSearchR2 = 7.0 * 7.0;
     for (const auto & p : map_->points) {
       const double dx = p.x - rx;
       const double dy = p.y - ry;
@@ -752,8 +764,8 @@ private:
         zs.push_back(p.z);
       }
     }
-    if (zs.size() < 15) { return 0.0; }
-    const size_t idx = std::min(zs.size() - 1, zs.size() / 7);  // ~14th percentile = ground floor
+    if (zs.size() < 20) { return 0.0; }
+    const size_t idx = std::min(zs.size() - 1, zs.size() / 20);  // 5th percentile = true ground floor
     std::nth_element(zs.begin(), zs.begin() + static_cast<ptrdiff_t>(idx), zs.end());
     // Map ground sits at -grid_base_height_ when base_link z=0; add grid_base_height_ to recover base_link z.
     return std::clamp(static_cast<double>(zs[idx]) + grid_base_height_, -4.0, 4.0);
@@ -800,9 +812,9 @@ private:
     const double direct_yaw = std::atan2(direct_tf(1, 0), direct_tf(0, 0));
     const double direct_dyaw = std::atan2(std::sin(direct_yaw - rough_yaw), std::cos(direct_yaw - rough_yaw));
     const bool direct_ok = direct_tf.allFinite() &&
-      direct_iters > 0 && direct_iters < core_max_iterations_ &&
+      direct_iters > 0 &&
       core_score_valid(direct_prob, direct_nvtl) &&
-      std::abs(direct_z - rough_z) < 0.45 && std::abs(direct_z) < 5.0 &&
+      std::abs(direct_z - rough_z) < 0.80 && std::abs(direct_z) < 5.0 &&
       std::hypot(direct_x - rough_x, direct_y - rough_y) < 1.0 &&
       std::abs(direct_dyaw) < 0.35;
     const double sigma_xy = std::sqrt(std::max(initial_covariance_[0], initial_covariance_[7]));
@@ -833,10 +845,13 @@ private:
         candidate.yaw = std::atan2(result.transform(1, 0), result.transform(0, 0));
         candidate.score = result.likelihood;
         candidate.iterations = result.iterations;
+        // Align with Autoware ndt_scan_matcher_core: accept any finite candidate passing NVTL
+        // threshold (do not discard converged high-NVTL particles at iteration == max_iterations),
+        // bounded by campus search radius & ground-z guards against distant corridor false peaks.
         candidate.valid = result.transform.allFinite() &&
-          result.iterations > 0 && result.iterations < core_max_iterations_ &&
+          result.iterations > 0 &&
           core_score_valid(result.probability, result.likelihood) &&
-          std::abs(candidate.z - rough_z) < 0.60 && std::abs(candidate.z) < 5.0 &&
+          std::abs(candidate.z - rough_z) < 1.00 && std::abs(candidate.z) < 5.0 &&
           std::hypot(candidate.x - rough_x, candidate.y - rough_y) < max_search_radius;
         candidates.push_back(candidate);
         if (candidate.valid && candidate.score > best_score) {
@@ -848,6 +863,13 @@ private:
         if (count % std::max(1, core_particles_ / 20) == 0 || count == static_cast<size_t>(core_particles_)) {
           publish_initial_progress("searching", count, candidates, best_index);
           publish_candidates(stamp, relocalizing, candidates, best_index);
+          if (best_index >= 0 && aligned_pub_->get_subscription_count() > 0) {
+            sensor_msgs::msg::PointCloud2 aligned_msg;
+            pcl::toROSMsg(best_aligned, aligned_msg);
+            aligned_msg.header.stamp = stamp;
+            aligned_msg.header.frame_id = "map";
+            aligned_pub_->publish(aligned_msg);
+          }
         }
         return true;
       };
@@ -981,6 +1003,17 @@ private:
     last_cloud_stamp_ = stamp;
     auto scan = scan_in_base(*msg);
     if (scan->size() < 50) { return; }
+    if (!mapping_ && required_distance_ > 0.0) {
+      double max_dist = 0.0;
+      for (const auto & pt : scan->points) {
+        max_dist = std::max(max_dist, static_cast<double>(std::hypot(pt.x, pt.y)));
+      }
+      if (max_dist < required_distance_) {
+        RCLCPP_WARN_THROTTLE(get_logger(), *get_clock(), 2000,
+          "scan max distance %.2f m < required %.2f m; skipping NDT", max_dist, required_distance_);
+        return;
+      }
+    }
 
     double ox = 0.0;
     double oy = 0.0;
@@ -1098,7 +1131,7 @@ private:
     const int iterations = ndt_.getFinalNumIteration();
     const double elapsed_ms = std::chrono::duration<double, std::milli>(
       std::chrono::steady_clock::now() - started).count();
-    const double correction_limit = 0.20 + 4.5 * prediction_dt;
+    const double correction_limit = std::min(tracking_distance_tolerance_, 0.25 + 4.5 * prediction_dt);
     last_correction_limit_ = correction_limit;
     last_alignment_z_ = nz;
     last_alignment_yaw_ = dyaw;
@@ -1957,6 +1990,10 @@ private:
   int core_max_iterations_{30};
   int core_particles_{200};
   int core_startup_trials_{100};
+  double init_z_stddev_floor_{0.15};
+  double init_rp_stddev_floor_{0.05};
+  double required_distance_{3.0};
+  double tracking_distance_tolerance_{1.5};
   int core_score_type_{1};
   double core_tp_threshold_{3.0};
   double core_nvtl_threshold_{2.3};

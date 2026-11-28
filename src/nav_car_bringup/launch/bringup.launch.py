@@ -104,7 +104,7 @@ def generate_launch_description():
             'grid.max_obstacle_height': LaunchConfiguration('grid_max_obstacle_height'),
             'map_voxel': 0.15,
             'source_voxel_size': PythonExpression(["'0.35' if '", mode, "' == 'localization' else '0.20'"]),
-            'max_source_points': PythonExpression(["'2000' if '", mode, "' == 'localization' else '0'"]),
+            'max_source_points': PythonExpression(["'1500' if '", mode, "' == 'localization' else '0'"]),
             'ndt_resolution': PythonExpression(["'2.0' if '", mode, "' == 'localization' else '1.0'"]),
             'keyframe_distance': PythonExpression(["'0.60' if '", mode, "' == 'calibration' else '1.0'"]),
             'keyframe_angle': PythonExpression(["'0.25' if '", mode, "' == 'calibration' else '0.35'"]),
