@@ -21,7 +21,6 @@ def generate_launch_description():
     use_nav = LaunchConfiguration('use_nav')
     use_sim_time = LaunchConfiguration('use_sim_time')
     use_perception = LaunchConfiguration('use_perception')
-    use_octomap = LaunchConfiguration('use_octomap')
     use_map_server = LaunchConfiguration('use_map_server')
     mode = LaunchConfiguration('mode')
     calibration = LaunchConfiguration('calibration')
@@ -102,8 +101,7 @@ def generate_launch_description():
             'mode': mode,
             'map_path': map_path,
             'grid_path': grid_path,
-            'publish_grid': PythonExpression([
-                "'", mode, "' == 'mapping' and '", use_octomap, "' == 'false'"]),
+            'publish_grid': PythonExpression(["'true' if '", mode, "' == 'mapping' else 'false'"]),
             'grid.min_obstacle_height': LaunchConfiguration('grid_min_obstacle_height'),
             'grid.max_obstacle_height': LaunchConfiguration('grid_max_obstacle_height'),
             'map_voxel': 0.15,
@@ -121,32 +119,6 @@ def generate_launch_description():
                 "'true' if '", mode, "' in ('localization', 'mapping') and '", use_odometry, "' == 'true' else 'false'"]),
         }],
         remappings=[('/lidar_16/points', '/lidar_16/filtered_points')],
-    )
-    octomap = Node(
-        package='octomap_server',
-        executable='octomap_server_node',
-        output='screen',
-        arguments=QUIET,
-        parameters=[{
-            'use_sim_time': use_sim_time,
-            'frame_id': 'map',
-            'base_frame_id': 'base_link',
-            'resolution': 0.05,
-            'latch': True,
-            'incremental_2D_projection': False,
-            'sensor_model.max_range': 12.0,
-            'point_cloud_min_z': -0.25,
-            'point_cloud_max_z': 1.5,
-            'occupancy_min_z': 0.08,
-            'occupancy_max_z': 1.8,
-            'filter_ground_plane': False,
-            'filter_speckles': False,
-        }],
-        remappings=[
-            ('cloud_in', '/lidar_16/filtered_points'),
-            ('projected_map', '/map'),
-        ],
-        condition=IfCondition(use_octomap),
     )
     map_server = Node(
         package='nav2_map_server',
@@ -238,7 +210,6 @@ def generate_launch_description():
         DeclareLaunchArgument('use_perception', default_value='true'),
         DeclareLaunchArgument('pointcloud_input', default_value='/lidar_16/points'),
         DeclareLaunchArgument('nav_params_file', default_value=os.path.join(bringup_dir, 'config', 'nav2_params.yaml')),
-        DeclareLaunchArgument('use_octomap', default_value='true'),
         DeclareLaunchArgument('grid_min_obstacle_height', default_value='0.08'),
         DeclareLaunchArgument('grid_max_obstacle_height', default_value='2.0'),
         DeclareLaunchArgument('use_map_server', default_value='true'),
@@ -268,7 +239,6 @@ def generate_launch_description():
         ekf,
         pointcloud_filter,
         ndt,
-        octomap,
         saved_map,
         slice_scan,
         nav,

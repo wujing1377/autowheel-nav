@@ -113,8 +113,8 @@ class Workflow:
         self.ndt_history = deque(maxlen=60)
         self.ekf_diag = {}
         self.nav_speed = 0.50
-        self.nav_stop_front = 0.88
-        self.nav_inflation_radius = 0.50
+        self.nav_stop_front = 1.06
+        self.nav_inflation_radius = 0.85
         self.nav_min_obstacle_height = 0.08
         self.fix = None
         self.fix_history = deque(maxlen=25)
@@ -1446,7 +1446,10 @@ class Workflow:
             glob['inflation_layer']['inflation_radius'] = settings['inflation_radius']
             local['voxel_layer']['lidar_3d']['min_obstacle_height'] = settings['min_obstacle_height']
             collision['PolygonStop']['points'] = self.polygon_stop_points(settings['stop_front_m'])
-            for layer in (local['obstacle_layer'], glob['obstacle_layer']):
+            if 'PolygonSlowdown' in collision:
+                collision['PolygonSlowdown']['points'] = self.polygon_slowdown_points(settings['stop_front_m'])
+            obstacle_layers = [layer for layer in (local.get('obstacle_layer'), glob.get('obstacle_layer')) if layer]
+            for layer in obstacle_layers:
                 if 'scan_left' in layer:
                     layer['scan_left']['topic'] = '/scan_left/self_filtered'
                 if 'scan_right' in layer:
@@ -1463,7 +1466,7 @@ class Workflow:
             elif not self.sim_sensors.get('n10', True):
                 disabled.extend(['scan_left', 'scan_right'])
             if disabled:
-                for layer in (local['obstacle_layer'], glob['obstacle_layer']):
+                for layer in obstacle_layers:
                     sources = [s for s in layer['observation_sources'].split() if s not in disabled]
                     layer['observation_sources'] = ' '.join(sources)
                 collision['observation_sources'] = [s for s in collision['observation_sources'] if s not in disabled]
@@ -1482,7 +1485,6 @@ class Workflow:
             'mode:=' + ('localization' if module == 'navigation' else module),
             'use_nav:=' + str(use_nav).lower(), 'use_rviz:=false', 'start_sim:=false',
             'use_sim_time:=' + ros_clock,
-            'use_octomap:=false',
             'use_map_server:=' + str(module == 'navigation').lower(), 'manage_saved_map:=false',
             'autosave_interval:=0.0',
             'spawn_x:=' + str(origin['x']), 'spawn_y:=' + str(origin['y']), 'spawn_yaw:=' + str(origin['yaw']),
@@ -1712,15 +1714,21 @@ class Workflow:
 
     @staticmethod
     def polygon_stop_points(front_m):
-        return f'[[{front_m:.2f}, 0.35], [{front_m:.2f}, -0.35], [-0.33, -0.35], [-0.33, 0.35]]'
+        # Sized outside sensor self-crop box (x in [-0.45, 0.92], y in [-0.42, 0.42]) so live LiDAR hits trigger stop.
+        return f'[[{front_m:.2f}, 0.50], [{front_m:.2f}, -0.50], [-0.53, -0.50], [-0.53, 0.50]]'
+
+    @staticmethod
+    def polygon_slowdown_points(front_m):
+        slow_front = max(1.35, front_m + 0.25)
+        return f'[[{slow_front:.2f}, 0.58], [{slow_front:.2f}, -0.58], [-0.60, -0.58], [-0.60, 0.58]]'
 
     @staticmethod
     def navigation_settings(settings, mapping=False, default_speed=0.50, current=None):
         cur = current or {}
         defaults = {
             'nav_speed_mps': float(cur.get('nav_speed_mps', default_speed)),
-            'stop_front_m': float(cur.get('stop_front_m', 0.88)),
-            'inflation_radius': float(cur.get('inflation_radius', 0.50)),
+            'stop_front_m': float(cur.get('stop_front_m', 1.06)),
+            'inflation_radius': float(cur.get('inflation_radius', 0.85)),
             'min_obstacle_height': float(cur.get('min_obstacle_height', 0.08)),
         }
         if mapping:
@@ -1735,8 +1743,8 @@ class Workflow:
             values[key] = float(value)
         if not 0.05 <= values['nav_speed_mps'] <= 1.6:
             raise ValueError('巡航速度须在 0.05–1.60 m/s 之间')
-        if not 0.80 <= values['stop_front_m'] <= 1.50:
-            raise ValueError('前向停障须在 0.80–1.50 m 之间')
+        if not 0.96 <= values['stop_front_m'] <= 1.50:
+            raise ValueError('前向停障须在 0.96–1.50 m 之间（须大于自车裁剪 0.92 m）')
         if not 0.25 <= values['inflation_radius'] <= 1.20:
             raise ValueError('膨胀半径须在 0.25–1.20 m 之间')
         if not 0.02 <= values['min_obstacle_height'] <= 0.40:
@@ -1770,6 +1778,7 @@ class Workflow:
             controller_params.append(('FollowPath.vx_max', settings['nav_speed_mps']))
         if 'stop_front_m' in settings and settings['stop_front_m'] != prev.get('stop_front_m'):
             collision_params.append(('PolygonStop.points', self.polygon_stop_points(settings['stop_front_m'])))
+            collision_params.append(('PolygonSlowdown.points', self.polygon_slowdown_points(settings['stop_front_m'])))
         if 'inflation_radius' in settings and settings['inflation_radius'] != prev.get('inflation_radius'):
             local_params.append(('inflation_layer.inflation_radius', settings['inflation_radius']))
             global_params.append(('inflation_layer.inflation_radius', settings['inflation_radius']))

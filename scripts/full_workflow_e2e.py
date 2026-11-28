@@ -414,10 +414,11 @@ def main():
         # ---- Stage 2: Autonomous Navigate-While-Mapping around Central Flowerbed ----
         st2 = act('start_mapping', artifact=cal_path,
                   sensors={'n10': True, 'gnss': True},
-                  settings={'nav_speed_mps': 0.65, 'stop_front_m': 0.90, 'inflation_radius': 0.50, 'min_obstacle_height': 0.08})
+                  settings={'nav_speed_mps': 0.65, 'stop_front_m': 1.06, 'inflation_radius': 0.85, 'min_obstacle_height': 0.08})
         wait_until(lambda: get_status().get('navigation_ready'), 60.0, 'mapping Nav2 ready')
         assert http_code(base_url, '/navigation.html') == 200
-        assert query_param(ctrl_get, 'FollowPath.plugin') == 'nav2_mppi_controller::MPPIController'
+        assert query_param(ctrl_get, 'FollowPath.plugin') == 'nav2_rotation_shim_controller::RotationShimController'
+        assert query_param(ctrl_get, 'FollowPath.primary_controller') == 'nav2_mppi_controller::MPPIController'
 
         # Fountain basin in campus.sdf is at world (24, 20), r=2.70m -> map (0.0, 17.0)
         mapping_loop = [
@@ -454,7 +455,7 @@ def main():
         # ---- Stage 3: Handoff Navigation + MPPI Detour + Dynamic Safety Tuning ----
         state['plans'].clear()
         st3 = act('handoff_navigation', settings={
-            'nav_speed_mps': 0.65, 'stop_front_m': 0.96, 'inflation_radius': 0.55, 'min_obstacle_height': 0.08
+            'nav_speed_mps': 0.65, 'stop_front_m': 1.06, 'inflation_radius': 0.85, 'min_obstacle_height': 0.08
         })
         wait_until(lambda: get_status().get('navigation_ready') and get_status().get('ndt_health') == 'healthy',
                    100.0, 'navigation handoff ready & NDT healthy')

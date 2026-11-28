@@ -12,8 +12,8 @@ let pose;
 let ros;
 let requested = false;
 let currentSession = '';
-let stopFrontM = 0.88;
-let inflationRadius = 0.50;
+let stopFrontM = 1.06;
+let inflationRadius = 0.85;
 let center = [0, 0];
 let centeredOnce = false;
 let centeredOnMap = false;
@@ -98,10 +98,10 @@ function syncSpeedUi(val) {
 
 function syncSafetyUi(settings = {}) {
   if (settings.stop_front_m !== undefined) {
-    stopFrontM = Math.max(0.80, Math.min(1.50, Number(settings.stop_front_m) || 0.88));
+    stopFrontM = Math.max(0.96, Math.min(1.50, Number(settings.stop_front_m) || 1.06));
   }
   if (settings.inflation_radius !== undefined) {
-    inflationRadius = Math.max(0.25, Math.min(1.20, Number(settings.inflation_radius) || 0.50));
+    inflationRadius = Math.max(0.25, Math.min(1.20, Number(settings.inflation_radius) || 0.85));
   }
 }
 
@@ -620,16 +620,16 @@ function drawWheelchair(x, y, px, py, yaw) {
   }
 
   if (byId('show-stop-zone')?.checked !== false) {
-    // 2. CollisionMonitor PolygonStop hard-stop envelope [-0.33..stopFrontM, -0.35..0.35]
+    // 2. CollisionMonitor PolygonStop hard-stop envelope [-0.53..stopFrontM, -0.50..0.50]
     ctx.save();
     ctx.fillStyle = collisionStop ? 'rgba(239, 68, 68, 0.24)' : 'rgba(239, 68, 68, 0.07)';
     ctx.strokeStyle = collisionStop ? '#F87171' : 'rgba(239, 68, 68, 0.85)';
     ctx.lineWidth = collisionStop ? 2.0 : 1.5;
     if (!collisionStop) ctx.setLineDash([6, 4]);
-    const stopX = -0.33 * ppm;
-    const stopY = -0.35 * ppm;
-    const stopW = (stopFrontM + 0.33) * ppm;
-    const stopH = 0.70 * ppm;
+    const stopX = -0.53 * ppm;
+    const stopY = -0.50 * ppm;
+    const stopW = (stopFrontM + 0.53) * ppm;
+    const stopH = 1.00 * ppm;
     ctx.fillRect(stopX, stopY, stopW, stopH);
     ctx.strokeRect(stopX, stopY, stopW, stopH);
     ctx.restore();
