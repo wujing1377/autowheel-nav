@@ -43,6 +43,7 @@
 #include <std_srvs/srv/trigger.hpp>
 #include <tf2/exceptions.h>
 #include <tf2/time.h>
+#include <tf2/LinearMath/Matrix3x3.h>
 #include <tf2/LinearMath/Quaternion.h>
 #include <geometry_msgs/msg/transform_stamped.hpp>
 #include <tf2_ros/buffer.h>
@@ -397,18 +398,50 @@ private:
     return out;
   }
 
-  Eigen::Matrix4f guess_matrix(double x, double y, double z, double yaw) const {
-    Eigen::Matrix4f g = Eigen::Matrix4f::Identity();
-    const float c = static_cast<float>(std::cos(yaw));
-    const float s = static_cast<float>(std::sin(yaw));
-    g(0, 0) = c;
-    g(0, 1) = -s;
-    g(1, 0) = s;
-    g(1, 1) = c;
-    g(0, 3) = static_cast<float>(x);
-    g(1, 3) = static_cast<float>(y);
-    g(2, 3) = static_cast<float>(z);
-    return g;
+  static double wrap_angle(double a) {
+    return std::atan2(std::sin(a), std::cos(a));
+  }
+
+  static void quat_to_rpy(
+    const geometry_msgs::msg::Quaternion & q,
+    double & roll, double & pitch, double & yaw)
+  {
+    const double n = std::hypot(std::hypot(q.x, q.y), std::hypot(q.z, q.w));
+    if (!std::isfinite(n) || n < 0.5) {
+      roll = pitch = yaw = 0.0;
+      return;
+    }
+    tf2::Quaternion tq(q.x / n, q.y / n, q.z / n, q.w / n);
+    tf2::Matrix3x3(tq).getRPY(roll, pitch, yaw);
+  }
+
+  static void matrix_to_xyzrpy(
+    const Eigen::Matrix4f & t,
+    double & x, double & y, double & z,
+    double & roll, double & pitch, double & yaw)
+  {
+    x = static_cast<double>(t(0, 3));
+    y = static_cast<double>(t(1, 3));
+    z = static_cast<double>(t(2, 3));
+    tf2::Matrix3x3 rot(
+      t(0, 0), t(0, 1), t(0, 2),
+      t(1, 0), t(1, 1), t(1, 2),
+      t(2, 0), t(2, 1), t(2, 2));
+    rot.getRPY(roll, pitch, yaw);
+  }
+
+  Eigen::Matrix4f guess_matrix(
+    double x, double y, double z,
+    double roll, double pitch, double yaw) const
+  {
+    Eigen::Affine3f tf = Eigen::Affine3f::Identity();
+    tf.translation() << static_cast<float>(x), static_cast<float>(y), static_cast<float>(z);
+    tf.linear() = (
+      Eigen::AngleAxisf(static_cast<float>(yaw), Eigen::Vector3f::UnitZ()) *
+      Eigen::AngleAxisf(static_cast<float>(pitch), Eigen::Vector3f::UnitY()) *
+      Eigen::AngleAxisf(static_cast<float>(roll), Eigen::Vector3f::UnitX())
+    ).toRotationMatrix();
+    return tf.matrix();
   }
 
   bool core_score_valid(double probability, double likelihood) const {
@@ -435,7 +468,7 @@ private:
     pose.pose.pose.position.y = y_;
     pose.pose.pose.position.z = z_;
     tf2::Quaternion q;
-    q.setRPY(0.0, 0.0, yaw_);
+    q.setRPY(roll_, pitch_, yaw_);
     pose.pose.pose.orientation.x = q.x();
     pose.pose.pose.orientation.y = q.y();
     pose.pose.pose.orientation.z = q.z();
@@ -443,9 +476,9 @@ private:
     const double scale = !mapping_ && have_pose_ ? 1.0 : std::clamp(covariance_scale, 1.0, 1000.0);
     pose.pose.covariance[0] = 0.0225 * scale;
     pose.pose.covariance[7] = 0.0225 * scale;
-    pose.pose.covariance[14] = mapping_ ? 0.10 : 0.0225 * scale;
-    pose.pose.covariance[21] = mapping_ ? 0.10 : 0.000625 * scale;
-    pose.pose.covariance[28] = mapping_ ? 0.10 : 0.000625 * scale;
+    pose.pose.covariance[14] = mapping_ ? 0.04 : 0.0225 * scale;
+    pose.pose.covariance[21] = mapping_ ? 0.0025 : 0.000625 * scale;
+    pose.pose.covariance[28] = mapping_ ? 0.0025 : 0.000625 * scale;
     pose.pose.covariance[35] = 0.000625 * scale;
     if (verified) { verified_pose_pub_->publish(pose); }
     pose_pub_->publish(pose);
@@ -487,6 +520,8 @@ private:
     add("alignment_time_ms", std::to_string(alignment_time_ms_));
     add("correction_limit_m", std::to_string(last_correction_limit_));
     add("alignment_z_m", std::to_string(last_alignment_z_));
+    add("alignment_roll_deg", std::to_string(roll_ * 180.0 / M_PI));
+    add("alignment_pitch_deg", std::to_string(pitch_ * 180.0 / M_PI));
     add("alignment_yaw_correction_rad", std::to_string(last_alignment_yaw_));
     add("converged", last_converged_ ? "true" : "false");
     add("algorithm", mapping_ ? "koide3_ndt_omp" : "autoware_core_multigrid_ndt_omp");
@@ -508,6 +543,18 @@ private:
   void on_imu(const sensor_msgs::msg::Imu::SharedPtr msg) {
     std::lock_guard<std::mutex> lock(mutex_);
     imu_wz_ = msg->angular_velocity.z;
+    const auto & q = msg->orientation;
+    const double qn = std::hypot(std::hypot(q.x, q.y), std::hypot(q.z, q.w));
+    if (std::isfinite(qn) && qn > 0.5 && msg->orientation_covariance[0] >= 0.0) {
+      double r = 0.0, p = 0.0, y_unused = 0.0;
+      quat_to_rpy(q, r, p, y_unused);
+      if (std::isfinite(r) && std::isfinite(p) && std::abs(r) < 0.5 && std::abs(p) < 0.5) {
+        imu_roll_ = r;
+        imu_pitch_ = p;
+        have_imu_rp_ = true;
+        imu_rp_stamp_ = now();
+      }
+    }
   }
 
   static double yaw_of(const geometry_msgs::msg::Quaternion & q) {
@@ -572,7 +619,8 @@ private:
       RCLCPP_WARN(get_logger(), "initial pose rejected: invalid frame, position, orientation or age");
       return;
     }
-    const double yaw = yaw_of(p.orientation);
+    double roll = 0.0, pitch = 0.0, yaw = 0.0;
+    quat_to_rpy(p.orientation, roll, pitch, yaw);
     double ox = 0.0;
     double oy = 0.0;
     double oyaw = 0.0;
@@ -598,12 +646,22 @@ private:
       initial_covariance_[14] = std::max(initial_covariance_[14], init_z_stddev_floor_ * init_z_stddev_floor_);
       initial_covariance_[21] = std::max(initial_covariance_[21], init_rp_stddev_floor_ * init_rp_stddev_floor_);
       initial_covariance_[28] = std::max(initial_covariance_[28], init_rp_stddev_floor_ * init_rp_stddev_floor_);
+      if (std::abs(roll) < 1e-6 && std::abs(pitch) < 1e-6 &&
+          have_imu_rp_ && (now() - imu_rp_stamp_).seconds() <= 1.0) {
+        roll = imu_roll_;
+        pitch = imu_pitch_;
+      }
       set_map_odom(p.position.x, p.position.y, yaw, ox, oy, oyaw);
       x_ = p.position.x;
       y_ = p.position.y;
+      z_ = std::isfinite(p.position.z) ? p.position.z : 0.0;
+      roll_ = roll;
+      pitch_ = pitch;
       yaw_ = yaw;
       initial_x_ = x_;
       initial_y_ = y_;
+      initial_roll_ = roll_;
+      initial_pitch_ = pitch_;
       initial_yaw_ = yaw_;
       prediction_buffer_.clear(stamp.nanoseconds() > 0 ? stamp.seconds() : now().seconds());
       initial_alignment_pending_ = true;
@@ -742,6 +800,8 @@ private:
     double x{0.0};
     double y{0.0};
     double z{0.0};
+    double roll{0.0};
+    double pitch{0.0};
     double yaw{0.0};
     double score{-1.0};
     int iterations{0};
@@ -788,33 +848,42 @@ private:
     const double rough_x = initial_x_;
     const double rough_y = initial_y_;
     const double rough_z = estimate_map_ground_z(rough_x, rough_y);
+    double rough_roll = initial_roll_;
+    double rough_pitch = initial_pitch_;
+    {
+      std::lock_guard<std::mutex> lock(mutex_);
+      if (have_imu_rp_ && (now() - imu_rp_stamp_).seconds() <= 1.0) {
+        rough_roll = imu_roll_;
+        rough_pitch = imu_pitch_;
+      }
+    }
     const double rough_yaw = initial_yaw_;
     int best_index = -1;
     double best_score = -1.0;
     double best_prob = 0.0;
     set_local_target(rough_x, rough_y);
 
-    // Fast-path: try direct NDT alignment at the provided initial pose first
+    // Fast-path: try direct 6-DoF NDT alignment at the provided initial pose first
     // (instant ~50ms on mapping->navigation handoff or accurate clicks) before
     // running the full 200-particle TPE Monte-Carlo search.
     ndt_.setNumThreads(static_cast<int>(std::clamp<int64_t>(
       get_parameter("ndt_threads").as_int(), 1, 8)));
     ndt_.setInputSource(scan);
     Cloud direct_aligned;
-    ndt_.align(direct_aligned, guess_matrix(rough_x, rough_y, rough_z, rough_yaw));
+    ndt_.align(direct_aligned, guess_matrix(rough_x, rough_y, rough_z, rough_roll, rough_pitch, rough_yaw));
     const Eigen::Matrix4f direct_tf = ndt_.getFinalTransformation();
     const double direct_prob = ndt_.getTransformationProbability();
     const double direct_nvtl = ndt_.getNearestVoxelTransformationLikelihood();
     const int direct_iters = ndt_.getFinalNumIteration();
-    const double direct_x = direct_tf(0, 3);
-    const double direct_y = direct_tf(1, 3);
-    const double direct_z = direct_tf(2, 3);
-    const double direct_yaw = std::atan2(direct_tf(1, 0), direct_tf(0, 0));
-    const double direct_dyaw = std::atan2(std::sin(direct_yaw - rough_yaw), std::cos(direct_yaw - rough_yaw));
+    double direct_x = 0.0, direct_y = 0.0, direct_z = 0.0;
+    double direct_roll = 0.0, direct_pitch = 0.0, direct_yaw = 0.0;
+    matrix_to_xyzrpy(direct_tf, direct_x, direct_y, direct_z, direct_roll, direct_pitch, direct_yaw);
+    const double direct_dyaw = wrap_angle(direct_yaw - rough_yaw);
     const bool direct_ok = direct_tf.allFinite() &&
       direct_iters > 0 &&
       core_score_valid(direct_prob, direct_nvtl) &&
       std::abs(direct_z - rough_z) < 0.80 && std::abs(direct_z) < 5.0 &&
+      std::abs(direct_roll) < 0.45 && std::abs(direct_pitch) < 0.45 &&
       std::hypot(direct_x - rough_x, direct_y - rough_y) < 1.0 &&
       std::abs(direct_dyaw) < 0.35;
     const double sigma_xy = std::sqrt(std::max(initial_covariance_[0], initial_covariance_[7]));
@@ -825,6 +894,8 @@ private:
       seed_candidate.x = direct_x;
       seed_candidate.y = direct_y;
       seed_candidate.z = direct_z;
+      seed_candidate.roll = direct_roll;
+      seed_candidate.pitch = direct_pitch;
       seed_candidate.yaw = direct_yaw;
       seed_candidate.score = direct_nvtl;
       seed_candidate.iterations = direct_iters;
@@ -839,10 +910,8 @@ private:
       const auto progress = [&](const nav_car_ndt::CoreNdt::Result & result, size_t count) {
         if (generation != initial_generation_) { return false; }
         AlignmentCandidate candidate;
-        candidate.x = result.transform(0, 3);
-        candidate.y = result.transform(1, 3);
-        candidate.z = result.transform(2, 3);
-        candidate.yaw = std::atan2(result.transform(1, 0), result.transform(0, 0));
+        matrix_to_xyzrpy(result.transform, candidate.x, candidate.y, candidate.z,
+          candidate.roll, candidate.pitch, candidate.yaw);
         candidate.score = result.likelihood;
         candidate.iterations = result.iterations;
         // Align with Autoware ndt_scan_matcher_core: accept any finite candidate passing NVTL
@@ -852,6 +921,7 @@ private:
           result.iterations > 0 &&
           core_score_valid(result.probability, result.likelihood) &&
           std::abs(candidate.z - rough_z) < 1.00 && std::abs(candidate.z) < 5.0 &&
+          std::abs(candidate.roll) < 0.45 && std::abs(candidate.pitch) < 0.45 &&
           std::hypot(candidate.x - rough_x, candidate.y - rough_y) < max_search_radius;
         candidates.push_back(candidate);
         if (candidate.valid && candidate.score > best_score) {
@@ -874,7 +944,7 @@ private:
         return true;
       };
       ndt_.initialize(scan,
-        {rough_x, rough_y, rough_z, 0.0, 0.0, rough_yaw}, initial_covariance_,
+        {rough_x, rough_y, rough_z, rough_roll, rough_pitch, rough_yaw}, initial_covariance_,
         core_particles_, core_startup_trials_, progress);
     }
     std::lock_guard<std::mutex> initial_lock(initial_mutex_);
@@ -908,9 +978,13 @@ private:
       x_ = best.x;
       y_ = best.y;
       z_ = best.z;
+      roll_ = best.roll;
+      pitch_ = best.pitch;
       yaw_ = best.yaw;
       initial_x_ = x_;
       initial_y_ = y_;
+      initial_roll_ = roll_;
+      initial_pitch_ = pitch_;
       initial_yaw_ = yaw_;
       vx_ = 0.0;
       vy_ = 0.0;
@@ -1037,6 +1111,8 @@ private:
     double x = 0.0;
     double y = 0.0;
     double z = 0.0;
+    double roll = 0.0;
+    double pitch = 0.0;
     double yaw = 0.0;
     double x_prev = 0.0;
     double y_prev = 0.0;
@@ -1052,6 +1128,8 @@ private:
         yaw = yaw_;
       }
       z = z_;
+      roll = roll_;
+      pitch = pitch_;
       have_map = have_map_;
       if (have_stamp_) {
         dt = (stamp - last_stamp_).seconds();
@@ -1059,7 +1137,7 @@ private:
     }
     bool ekf_predicted = false;
     if (use_ekf_prediction_ && initialization_successes_ >= 3) {
-      ekf_predicted = prediction_buffer_.lookup(stamp.seconds(), x, y, z, yaw);
+      ekf_predicted = prediction_buffer_.lookup(stamp.seconds(), x, y, z, roll, pitch, yaw);
     }
     prediction_source_ = ekf_predicted ? "global_ekf" : (use_odometry_ ? "local_odometry" : "scan_motion");
     x_prev = x;
@@ -1071,8 +1149,19 @@ private:
     }
 
     if (mapping_ && !frozen_ && !have_map) {
+      // Gravity-align the very first map keyframe using initial IMU roll/pitch so map +Z is
+      // strictly vertical even when mapping starts on a sloped surface.
+      double seed_roll = 0.0;
+      double seed_pitch = 0.0;
+      {
+        std::lock_guard<std::mutex> lock(mutex_);
+        if (have_imu_rp_ && (now() - imu_rp_stamp_).seconds() <= 1.0) {
+          seed_roll = imu_roll_;
+          seed_pitch = imu_pitch_;
+        }
+      }
       Cloud::Ptr seeded(new Cloud);
-      pcl::transformPointCloud(*scan, *seeded, guess_matrix(0, 0, 0, 0));
+      pcl::transformPointCloud(*scan, *seeded, guess_matrix(0, 0, 0, seed_roll, seed_pitch, 0));
       {
         std::lock_guard<std::mutex> lock(mutex_);
         set_map(seeded);
@@ -1081,6 +1170,8 @@ private:
         x_ = 0.0;
         y_ = 0.0;
         z_ = 0.0;
+        roll_ = seed_roll;
+        pitch_ = seed_pitch;
         yaw_ = 0.0;
         have_pose_ = true;
         have_stamp_ = true;
@@ -1098,7 +1189,8 @@ private:
         mode_ == "calibration" ? "session seed keyframe (unsaved)" : "unsaved seed keyframe");
       append_keyframe(0.0, 0.0, stamp);
       publish_map(stamp);
-      RCLCPP_INFO(get_logger(), "NDT map seeded with %zu points", map_->size());
+      RCLCPP_INFO(get_logger(), "NDT 6-DoF map seeded with %zu points (roll=%.2f deg, pitch=%.2f deg)",
+        map_->size(), seed_roll * 180.0 / M_PI, seed_pitch * 180.0 / M_PI);
       return;
     }
     if (!have_map || !have_pose_) {
@@ -1114,18 +1206,18 @@ private:
     ndt_.setNumThreads(static_cast<int>(std::clamp<int64_t>(
       get_parameter("ndt_threads").as_int(), 1, 8)));
     ndt_.setInputSource(scan);
-    ndt_.align(aligned, guess_matrix(x, y, z, yaw));
+    ndt_.align(aligned, guess_matrix(x, y, z, roll, pitch, yaw));
     alignment_time_ms_ = std::chrono::duration<double, std::milli>(
       std::chrono::steady_clock::now() - alignment_started).count();
     last_scan_dt_ = dt;
     last_measurement_age_ms_ = (now() - stamp).seconds() * 1000.0;
     last_converged_ = ndt_.resultUsable();
     const Eigen::Matrix4f t = ndt_.getFinalTransformation();
-    const double nx = t(0, 3);
-    const double ny = t(1, 3);
-    const double nz = t(2, 3);
-    const double nyaw = std::atan2(t(1, 0), t(0, 0));
-    const double dyaw = std::atan2(std::sin(nyaw - yaw), std::cos(nyaw - yaw));
+    double nx = 0.0, ny = 0.0, nz = 0.0, nroll = 0.0, npitch = 0.0, nyaw = 0.0;
+    matrix_to_xyzrpy(t, nx, ny, nz, nroll, npitch, nyaw);
+    const double droll = wrap_angle(nroll - roll);
+    const double dpitch = wrap_angle(npitch - pitch);
+    const double dyaw = wrap_angle(nyaw - yaw);
     const double correction = std::hypot(nx - x, ny - y);
     const double score = ndt_.getTransformationProbability();
     const int iterations = ndt_.getFinalNumIteration();
@@ -1138,8 +1230,11 @@ private:
     const double likelihood = ndt_.getNearestVoxelTransformationLikelihood();
     if (!mapping_) { publish_likelihood(likelihood); }
     const bool aligned_ok = ndt_.resultUsable() && std::isfinite(score) &&
+      t.allFinite() &&
       (mapping_ ? score >= min_mapping_transform_probability_ : core_score_valid(score, likelihood)) &&
       std::abs(nz - z) < 0.35 && std::abs(nz) < 5.0 &&
+      std::abs(droll) < 0.25 && std::abs(dpitch) < 0.25 &&
+      std::abs(nroll) < 0.45 && std::abs(npitch) < 0.45 &&
       correction < correction_limit && std::abs(dyaw) < 0.25 &&
       last_measurement_age_ms_ <= 1000.0 * scan_timeout_;
     publish_debug_markers(stamp, x, y, yaw, nx, ny, nyaw, aligned_ok);
@@ -1228,6 +1323,8 @@ private:
       x_ = px;
       y_ = py;
       z_ = nz;
+      roll_ = nroll;
+      pitch_ = npitch;
       yaw_ = pyaw;
       have_pose_ = true;
       have_stamp_ = true;
@@ -1256,7 +1353,7 @@ private:
       return;
     }
     Cloud::Ptr world(new Cloud);
-    pcl::transformPointCloud(*scan, *world, guess_matrix(px, py, nz, pyaw));
+    pcl::transformPointCloud(*scan, *world, guess_matrix(px, py, nz, nroll, npitch, pyaw));
     {
       std::lock_guard<std::mutex> lock(mutex_);
       *map_ += *world;
@@ -1323,8 +1420,9 @@ private:
     pose.header.frame_id = "map";
     pose.pose.position.x = x_;
     pose.pose.position.y = y_;
+    pose.pose.position.z = z_;
     tf2::Quaternion q;
-    q.setRPY(0.0, 0.0, yaw_);
+    q.setRPY(roll_, pitch_, yaw_);
     pose.pose.orientation.x = q.x();
     pose.pose.orientation.y = q.y();
     pose.pose.orientation.z = q.z();
@@ -1919,6 +2017,8 @@ private:
   int initialization_successes_{0};
   double initial_x_{0.0};
   double initial_y_{0.0};
+  double initial_roll_{0.0};
+  double initial_pitch_{0.0};
   double initial_yaw_{0.0};
   rclcpp::Time last_relocalization_attempt_{0, 0, RCL_ROS_TIME};
   bool have_survey_{false};
@@ -1929,7 +2029,10 @@ private:
   double map_tx_{0};
   double map_ty_{0};
   double map_tyaw_{0};
-  double x_{0}, y_{0}, z_{0}, yaw_{0}, vx_{0}, vy_{0}, imu_wz_{0};
+  double x_{0}, y_{0}, z_{0}, roll_{0}, pitch_{0}, yaw_{0}, vx_{0}, vy_{0}, imu_wz_{0};
+  double imu_roll_{0.0}, imu_pitch_{0.0};
+  bool have_imu_rp_{false};
+  rclcpp::Time imu_rp_stamp_{0, 0, RCL_ROS_TIME};
   double insert_x_{0}, insert_y_{0}, insert_yaw_{0};
   int inserts_{0};
   rclcpp::Time last_stamp_{0, 0, RCL_ROS_TIME};

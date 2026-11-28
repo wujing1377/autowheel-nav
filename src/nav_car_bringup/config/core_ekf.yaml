@@ -12,6 +12,9 @@ core_ekf:
     process_noise.proc_stddev_yaw_c: 0.005
     process_noise.proc_stddev_vx_c: 2.5
     process_noise.proc_stddev_wz_c: 1.8
+    simple_1d_filter.z_filter_proc_dev: 1.0
+    simple_1d_filter.roll_filter_proc_dev: 0.1
+    simple_1d_filter.pitch_filter_proc_dev: 0.1
     stop_filter.vx_threshold: 0.04
     stop_filter.wz_threshold: 0.02
     sources.imu: true
@@ -19,6 +22,7 @@ core_ekf:
     sources.gnss: false
     sources.open_loop: false
     imu.angular_velocity_stddev: 0.03
+    imu.orientation_rp_stddev: 0.025
     gnss.origin_configured: false
     gnss.origin_latitude: 32.0
     gnss.origin_longitude: 118.0

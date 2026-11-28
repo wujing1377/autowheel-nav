@@ -204,7 +204,10 @@ private:
       cropped->push_back(point);
     }
 
-    // Gravity-aligned IMU roll/pitch leveling (eliminates chassis bump/pitch fan artifacts)
+    // Autoware-aligned frame separation:
+    // - `cropped` stays strictly in raw `base_link` for 6-DoF NDT localization & 3D mapping.
+    // - `leveled` applies IMU gravity roll/pitch leveling ONLY for the CZM ground filter and
+    //   planar Nav2 obstacle/ground perception branches.
     double roll = 0.0, pitch = 0.0;
     bool apply_level = false;
     if (imu_leveling_) {
@@ -215,11 +218,14 @@ private:
         apply_level = (std::abs(roll) > 1e-4 || std::abs(pitch) > 1e-4);
       }
     }
+    Cloud::Ptr perception_cloud = cropped;
     if (apply_level) {
+      Cloud::Ptr leveled(new Cloud);
       Eigen::Affine3f level_tf = Eigen::Affine3f::Identity();
       level_tf.rotate(Eigen::AngleAxisf(static_cast<float>(pitch), Eigen::Vector3f::UnitY()));
       level_tf.rotate(Eigen::AngleAxisf(static_cast<float>(roll), Eigen::Vector3f::UnitX()));
-      pcl::transformPointCloud(*cropped, *cropped, level_tf);
+      pcl::transformPointCloud(*cropped, *leveled, level_tf);
+      perception_cloud = leveled;
     }
 
     if (self_filtered_pub_->get_subscription_count() > 0) {
@@ -229,17 +235,17 @@ private:
       self_filtered_pub_->publish(self_filtered);
     }
 
-    // Autoware Core CZM ground segmentation on dense cropped cloud (before voxel downsampling)
+    // Autoware Core CZM ground segmentation on gravity-leveled dense cloud
     std::vector<size_t> obs_idx;
     std::vector<size_t> gnd_idx;
-    ground_filter_->segment(*cropped, obs_idx, gnd_idx);
+    ground_filter_->segment(*perception_cloud, obs_idx, gnd_idx);
 
     Cloud::Ptr obstacles(new Cloud);
     obstacles->reserve(obs_idx.size());
-    for (size_t i : obs_idx) { obstacles->push_back(cropped->points[i]); }
+    for (size_t i : obs_idx) { obstacles->push_back(perception_cloud->points[i]); }
     Cloud::Ptr ground(new Cloud);
     ground->reserve(gnd_idx.size());
-    for (size_t i : gnd_idx) { ground->push_back(cropped->points[i]); }
+    for (size_t i : gnd_idx) { ground->push_back(perception_cloud->points[i]); }
 
     // Publish segmented perception branches BEFORE filtered_points so ndt_node mapping sees them first
     Cloud::Ptr obs_vox = voxel_filter(obstacles, obstacle_voxel_size_);

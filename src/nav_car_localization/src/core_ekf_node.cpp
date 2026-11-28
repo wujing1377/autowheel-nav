@@ -25,6 +25,47 @@ using Filter = autoware::kalman_filter::TimeDelayKalmanFilter;
 using Pose = geometry_msgs::msg::PoseWithCovarianceStamped;
 using Twist = geometry_msgs::msg::TwistWithCovarianceStamped;
 
+// Direct port of autoware::ekf_localizer::Simple1DFilter (autoware_core 1.10.1)
+// with optional kinematic delta prediction (for slope height dz = vx * dt * sin(-pitch)).
+class Simple1DFilter {
+public:
+  void set_proc_var(double proc_var) { proc_var_c_ = proc_var; }
+  void init(double init_obs, double obs_var) {
+    x_ = init_obs;
+    var_ = std::max(1e-8, obs_var);
+    initialized_ = true;
+  }
+  void predict(double delta_x, double dt) {
+    if (!initialized_ || dt <= 0.0) { return; }
+    x_ += delta_x;
+    var_ += proc_var_c_ * dt * dt;
+  }
+  void update(double obs, double obs_var, double dt, bool wrap_angle = false) {
+    const double r = std::max(1e-8, obs_var);
+    if (!initialized_) {
+      init(obs, r);
+      return;
+    }
+    if (dt > 0.0) {
+      var_ += proc_var_c_ * dt * dt;
+    }
+    const double k = var_ / (var_ + r);
+    const double innov = wrap_angle ? core::normalize_yaw(obs - x_) : (obs - x_);
+    x_ += k * innov;
+    if (wrap_angle) { x_ = core::normalize_yaw(x_); }
+    var_ = (1.0 - k) * var_;
+  }
+  double get_x() const { return x_; }
+  double get_var() const { return var_; }
+  bool initialized() const { return initialized_; }
+
+private:
+  bool initialized_{false};
+  double x_{0.0};
+  double var_{1e9};
+  double proc_var_c_{0.0};
+};
+
 class CoreEkfNode : public rclcpp::Node {
 public:
   CoreEkfNode() : Node("core_ekf") {
@@ -44,9 +85,16 @@ public:
     proc_yaw_ = declare_parameter<double>("process_noise.proc_stddev_yaw_c", 0.005);
     proc_vx_ = declare_parameter<double>("process_noise.proc_stddev_vx_c", 2.5);
     proc_wz_ = declare_parameter<double>("process_noise.proc_stddev_wz_c", 1.8);
+    const double z_proc_dev = declare_parameter<double>("simple_1d_filter.z_filter_proc_dev", 1.0);
+    const double roll_proc_dev = declare_parameter<double>("simple_1d_filter.roll_filter_proc_dev", 0.1);
+    const double pitch_proc_dev = declare_parameter<double>("simple_1d_filter.pitch_filter_proc_dev", 0.1);
+    z_filter_.set_proc_var(z_proc_dev * z_proc_dev);
+    roll_filter_.set_proc_var(roll_proc_dev * roll_proc_dev);
+    pitch_filter_.set_proc_var(pitch_proc_dev * pitch_proc_dev);
     stop_vx_thresh_ = declare_parameter<double>("stop_filter.vx_threshold", 0.04);
     stop_wz_thresh_ = declare_parameter<double>("stop_filter.wz_threshold", 0.02);
     imu_variance_ = std::pow(declare_parameter<double>("imu.angular_velocity_stddev", 0.03), 2);
+    imu_rp_variance_ = std::pow(declare_parameter<double>("imu.orientation_rp_stddev", 0.025), 2);
     declare_parameter<bool>("gnss.origin_configured", false);
     declare_parameter<double>("gnss.origin_latitude", 0.0);
     declare_parameter<double>("gnss.origin_longitude", 0.0);
@@ -66,6 +114,25 @@ public:
     if (imu_enabled_) {
       imu_sub_ = create_subscription<sensor_msgs::msg::Imu>("/imu/data", rclcpp::SensorDataQoS(),
         [this](const sensor_msgs::msg::Imu::SharedPtr msg) {
+          if (std::isfinite(msg->angular_velocity.x) && std::isfinite(msg->angular_velocity.y) &&
+              std::isfinite(msg->angular_velocity.z)) {
+            imu_wx_ = msg->angular_velocity.x;
+            imu_wy_ = msg->angular_velocity.y;
+            imu_wz_ = msg->angular_velocity.z;
+          }
+          // Extract gravity-aligned IMU roll/pitch for 6-DoF tilt prior & fusion
+          const auto & q = msg->orientation;
+          const double qn = std::hypot(std::hypot(q.x, q.y), std::hypot(q.z, q.w));
+          if (std::isfinite(qn) && qn > 0.5 && msg->orientation_covariance[0] >= 0.0) {
+            double r = 0.0, p = 0.0, y_unused = 0.0;
+            quat_to_rpy(q.x / qn, q.y / qn, q.z / qn, q.w / qn, r, p, y_unused);
+            if (std::isfinite(r) && std::isfinite(p) && std::abs(r) < 0.5 && std::abs(p) < 0.5) {
+              imu_roll_ = r;
+              imu_pitch_ = p;
+              have_imu_rp_ = true;
+              imu_rp_stamp_ = now();
+            }
+          }
           if (msg->angular_velocity_covariance[0] < 0.0 || !std::isfinite(msg->angular_velocity.z)) { return; }
           const double variance = msg->angular_velocity_covariance[8] > 0.0 ?
             msg->angular_velocity_covariance[8] : imu_variance_;
@@ -120,6 +187,30 @@ private:
   static double yaw(const geometry_msgs::msg::Quaternion & q) {
     return std::atan2(2.0 * (q.w * q.z + q.x * q.y), 1.0 - 2.0 * (q.y * q.y + q.z * q.z));
   }
+  static void quat_to_rpy(
+    double qx, double qy, double qz, double qw,
+    double & roll, double & pitch, double & yaw_out)
+  {
+    const double sinr = 2.0 * (qw * qx + qy * qz);
+    const double cosr = 1.0 - 2.0 * (qx * qx + qy * qy);
+    roll = std::atan2(sinr, cosr);
+    const double sinp = std::clamp(2.0 * (qw * qy - qz * qx), -1.0, 1.0);
+    pitch = std::asin(sinp);
+    const double siny = 2.0 * (qw * qz + qx * qy);
+    const double cosy = 1.0 - 2.0 * (qy * qy + qz * qz);
+    yaw_out = std::atan2(siny, cosy);
+  }
+  static geometry_msgs::msg::Quaternion rpy_to_quat(double roll, double pitch, double yaw_in) {
+    const double cr = std::cos(roll * 0.5), sr = std::sin(roll * 0.5);
+    const double cp = std::cos(pitch * 0.5), sp = std::sin(pitch * 0.5);
+    const double cy = std::cos(yaw_in * 0.5), sy = std::sin(yaw_in * 0.5);
+    geometry_msgs::msg::Quaternion q;
+    q.w = cr * cp * cy + sr * sp * sy;
+    q.x = sr * cp * cy - cr * sp * sy;
+    q.y = cr * sp * cy + sr * cp * sy;
+    q.z = cr * cp * sy - sr * sp * cy;
+    return q;
+  }
   void enqueue(int source, const builtin_interfaces::msg::Time & stamp,
     std::vector<int> indices, std::vector<double> values, std::vector<double> variances, int smoothing)
   {
@@ -151,7 +242,12 @@ private:
     const auto & q = msg.pose.pose.orientation;
     const double qnorm = std::hypot(std::hypot(q.x, q.y), std::hypot(q.z, q.w));
     if (!std::isfinite(p.x) || !std::isfinite(p.y) || !std::isfinite(qnorm) || qnorm < 0.5) { return; }
-    const double heading = yaw(q);
+    double init_roll = 0.0, init_pitch = 0.0, heading = 0.0;
+    quat_to_rpy(q.x / qnorm, q.y / qnorm, q.z / qnorm, q.w / qnorm, init_roll, init_pitch, heading);
+    if (std::abs(init_roll) < 1e-6 && std::abs(init_pitch) < 1e-6 && have_imu_rp_) {
+      init_roll = imu_roll_;
+      init_pitch = imu_pitch_;
+    }
     measurements_.erase(std::remove_if(measurements_.begin(), measurements_.end(),
       [](const Measurement & measurement) { return measurement.source < 2; }), measurements_.end());
     core::Vector6d state = local_.getLatestX();
@@ -171,7 +267,16 @@ private:
     }
     covariance(3, 3) = yaw_bias_ ? 0.0001 : 0.0;
     global_.init(state, covariance, steps_);
-    global_z_ = std::isfinite(p.z) ? p.z : 0.0;
+    const double init_z = std::isfinite(p.z) ? p.z : 0.0;
+    const double z_var = (std::isfinite(msg.pose.covariance[14]) && msg.pose.covariance[14] > 0.0)
+      ? msg.pose.covariance[14] : 0.10;
+    const double r_var = (std::isfinite(msg.pose.covariance[21]) && msg.pose.covariance[21] > 0.0)
+      ? msg.pose.covariance[21] : 0.01;
+    const double p_var = (std::isfinite(msg.pose.covariance[28]) && msg.pose.covariance[28] > 0.0)
+      ? msg.pose.covariance[28] : 0.01;
+    z_filter_.init(init_z, z_var);
+    roll_filter_.init(init_roll, r_var);
+    pitch_filter_.init(init_pitch, p_var);
     global_ready_ = true;
     ndt_converged_ = false;
     last_ndt_stamp_ = rclcpp::Time(0, 0, RCL_ROS_TIME);
@@ -180,7 +285,11 @@ private:
   void on_ndt(const Pose & msg, bool reseed = false) {
     const rclcpp::Time stamp(msg.header.stamp);
     const double age = (now() - stamp).seconds();
-    const double heading = yaw(msg.pose.pose.orientation);
+    const auto & q = msg.pose.pose.orientation;
+    const double qn = std::hypot(std::hypot(q.x, q.y), std::hypot(q.z, q.w));
+    if (!std::isfinite(qn) || qn < 0.5) { return; }
+    double obs_roll = 0.0, obs_pitch = 0.0, heading = 0.0;
+    quat_to_rpy(q.x / qn, q.y / qn, q.z / qn, q.w / qn, obs_roll, obs_pitch, heading);
     const auto & covariance_xy = msg.pose.covariance;
     if (msg.header.frame_id != "map" || stamp.nanoseconds() == 0 || age > 1.0 || age < -0.10 ||
         stamp < last_ndt_stamp_ || (!reseed && stamp == last_ndt_stamp_) ||
@@ -189,7 +298,10 @@ private:
         !(covariance_xy[7] > 0.0 && covariance_xy[7] < 1.0) ||
         !(covariance_xy[35] > 0.0 && std::isfinite(covariance_xy[35]))) { return; }
     last_ndt_stamp_ = stamp;
-    const double obs_z = std::isfinite(msg.pose.pose.position.z) ? msg.pose.pose.position.z : global_z_;
+    const double obs_z = std::isfinite(msg.pose.pose.position.z) ? msg.pose.pose.position.z : z_filter_.get_x();
+    const double z_var = (std::isfinite(covariance_xy[14]) && covariance_xy[14] > 0.0) ? covariance_xy[14] : 0.05;
+    const double r_var = (std::isfinite(covariance_xy[21]) && covariance_xy[21] > 0.0) ? covariance_xy[21] : 0.01;
+    const double p_var = (std::isfinite(covariance_xy[28]) && covariance_xy[28] > 0.0) ? covariance_xy[28] : 0.01;
     if (!global_ready_ || !ndt_converged_ || reseed) {
       measurements_.erase(std::remove_if(measurements_.begin(), measurements_.end(),
         [](const Measurement & measurement) { return measurement.source < 2; }), measurements_.end());
@@ -205,16 +317,26 @@ private:
       }
       covariance(3, 3) = yaw_bias_ ? 0.0001 : 0.0;
       global_.init(state, covariance, steps_);
-      global_z_ = obs_z;
+      z_filter_.init(obs_z, z_var);
+      roll_filter_.init(obs_roll, r_var);
+      pitch_filter_.init(obs_pitch, p_var);
       global_ready_ = true;
       ndt_converged_ = true;
       ++accepted_[0];
       return;
     }
-    // Lightweight 1D smoothing of z (mirroring Autoware Simple1DFilter)
-    global_z_ = 0.65 * global_z_ + 0.35 * obs_z;
+    // Autoware Core delay compensation for z, roll, pitch before Simple1DFilter update
+    const double delay = std::clamp(age + pose_delay_, 0.0, 0.5);
+    const double comp_roll = core::normalize_yaw(obs_roll + imu_wx_ * delay);
+    const double comp_pitch = core::normalize_yaw(obs_pitch + imu_wy_ * delay);
+    const double vx_curr = global_.getLatestX()(4);
+    const double comp_z = obs_z + vx_curr * delay * std::sin(-comp_pitch);
+    const double smooth = static_cast<double>(pose_smoothing_);
+    z_filter_.update(comp_z, z_var * smooth, 0.0, false);
+    roll_filter_.update(comp_roll, r_var * smooth, 0.0, true);
+    pitch_filter_.update(comp_pitch, p_var * smooth, 0.0, true);
     enqueue(0, msg.header.stamp, {0, 1, 2},
-      {msg.pose.pose.position.x, msg.pose.pose.position.y, yaw(msg.pose.pose.orientation)},
+      {msg.pose.pose.position.x, msg.pose.pose.position.y, heading},
       {msg.pose.covariance[0], msg.pose.covariance[7], msg.pose.covariance[35]}, pose_smoothing_);
   }
 
@@ -303,7 +425,9 @@ private:
     return result;
   }
 
-  nav_msgs::msg::Odometry odometry(Filter & filter, const rclcpp::Time & stamp, const std::string & frame, double z_val = 0.0) {
+  nav_msgs::msg::Odometry odometry(
+    Filter & filter, const rclcpp::Time & stamp, const std::string & frame, bool full_6dof = false)
+  {
     const core::Vector6d state = filter.getLatestX();
     const core::Matrix6d covariance = filter.getLatestP();
     nav_msgs::msg::Odometry odom;
@@ -312,15 +436,24 @@ private:
     odom.child_frame_id = "base_footprint";
     odom.pose.pose.position.x = state(0);
     odom.pose.pose.position.y = state(1);
-    odom.pose.pose.position.z = z_val;
+    odom.pose.pose.position.z = full_6dof ? z_filter_.get_x() : 0.0;
     const double heading = state(2) + state(3);
-    odom.pose.pose.orientation.z = std::sin(heading / 2.0);
-    odom.pose.pose.orientation.w = std::cos(heading / 2.0);
+    if (full_6dof) {
+      odom.pose.pose.orientation = rpy_to_quat(roll_filter_.get_x(), pitch_filter_.get_x(), heading);
+    } else {
+      odom.pose.pose.orientation.z = std::sin(heading / 2.0);
+      odom.pose.pose.orientation.w = std::cos(heading / 2.0);
+    }
     const std::array<int, 3> pose_indices{0, 1, 5};
     for (int row = 0; row < 3; ++row) {
       for (int column = 0; column < 3; ++column) {
         odom.pose.covariance[pose_indices[row] * 6 + pose_indices[column]] = covariance(row, column);
       }
+    }
+    if (full_6dof) {
+      odom.pose.covariance[14] = z_filter_.get_var();
+      odom.pose.covariance[21] = roll_filter_.get_var();
+      odom.pose.covariance[28] = pitch_filter_.get_var();
     }
     const bool stopped = (std::abs(state(4)) < stop_vx_thresh_ && std::abs(state(5)) < stop_wz_thresh_);
     odom.twist.twist.linear.x = stopped ? 0.0 : state(4);
@@ -349,7 +482,20 @@ private:
     history_.push_front(current);
     while (history_.size() > static_cast<size_t>(steps_)) { history_.pop_back(); }
     predict(local_, dt);
-    if (global_ready_) { predict(global_, dt); }
+    if (global_ready_) {
+      predict(global_, dt);
+      // Predict z along current pitch slope (Autoware kinematics: dz = vx * dt * sin(-pitch))
+      const double vx = global_.getLatestX()(4);
+      const double dz = vx * dt * std::sin(-pitch_filter_.get_x());
+      z_filter_.predict(dz, dt);
+      roll_filter_.predict(0.0, dt);
+      pitch_filter_.predict(0.0, dt);
+      // Fuse gravity-referenced IMU roll/pitch softly to prevent pure-LiDAR tilt drift on long ramps
+      if (imu_enabled_ && have_imu_rp_ && (stamp - imu_rp_stamp_).seconds() <= 0.5) {
+        roll_filter_.update(imu_roll_, imu_rp_variance_ * 10.0, 0.0, true);
+        pitch_filter_.update(imu_pitch_, imu_rp_variance_ * 10.0, 0.0, true);
+      }
+    }
     for (auto iterator = measurements_.begin(); iterator != measurements_.end();) {
       bool success = false;
       if (iterator->source >= 2) {
@@ -361,14 +507,14 @@ private:
       if (success) { ++accepted_[iterator->source]; } else { ++rejected_[iterator->source]; }
       if (--iterator->remaining <= 0 || !success) { iterator = measurements_.erase(iterator); } else { ++iterator; }
     }
-    const auto local_odom = odometry(local_, stamp, "odom");
+    const auto local_odom = odometry(local_, stamp, "odom", false);
     odom_pub_->publish(local_odom);
     const double local_yaw = yaw(local_odom.pose.pose.orientation);
     std::vector<geometry_msgs::msg::TransformStamped> transforms;
     transforms.push_back(transform(stamp, "odom", "base_footprint",
       local_odom.pose.pose.position.x, local_odom.pose.pose.position.y, local_yaw));
     if (global_ready_) {
-      const auto global_odom = odometry(global_, stamp, "map", global_z_);
+      const auto global_odom = odometry(global_, stamp, "map", true);
       global_odom_pub_->publish(global_odom);
       Pose pose;
       pose.header = global_odom.header;
@@ -419,8 +565,13 @@ private:
   bool global_ready_{false};
   bool ndt_converged_{false};
   double rate_, pose_gate_, twist_gate_, pose_delay_, twist_delay_, proc_yaw_, proc_vx_, proc_wz_;
-  double stop_vx_thresh_{0.04}, stop_wz_thresh_{0.02}, global_z_{0.0};
-  double imu_variance_, gnss_variance_;
+  double stop_vx_thresh_{0.04}, stop_wz_thresh_{0.02};
+  double imu_variance_, imu_rp_variance_{0.000625}, gnss_variance_;
+  Simple1DFilter z_filter_, roll_filter_, pitch_filter_;
+  double imu_wx_{0.0}, imu_wy_{0.0}, imu_wz_{0.0};
+  double imu_roll_{0.0}, imu_pitch_{0.0};
+  bool have_imu_rp_{false};
+  rclcpp::Time imu_rp_stamp_{0, 0, RCL_ROS_TIME};
   int steps_, pose_smoothing_, twist_smoothing_, ticks_{0};
   double last_time_{-1.0};
   Filter local_, global_;
