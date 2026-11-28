@@ -140,11 +140,11 @@ public:
     if (declare_parameter<bool>("publish_grid", false)) {
       grid_pub_ = create_publisher<nav_msgs::msg::OccupancyGrid>("/map", map_qos);
     }
-    grid_min_height_ = declare_parameter<double>("grid.min_obstacle_height", 0.08);
-    grid_max_height_ = declare_parameter<double>("grid.max_obstacle_height", 2.0);
+    grid_min_height_ = declare_parameter<double>("grid.min_obstacle_height", 0.15);
+    grid_max_height_ = declare_parameter<double>("grid.max_obstacle_height", 1.40);
     grid_base_height_ = declare_parameter<double>("grid.base_height", 0.13);
-    grid_obstacle_max_range_ = declare_parameter<double>("grid.obstacle_max_range", 6.0);
-    grid_free_max_range_ = declare_parameter<double>("grid.free_max_range", 10.0);
+    grid_obstacle_max_range_ = declare_parameter<double>("grid.obstacle_max_range", 8.0);
+    grid_free_max_range_ = declare_parameter<double>("grid.free_max_range", 12.0);
     grid_update_distance_ = declare_parameter<double>("grid.update_distance", 0.08);
     grid_update_angle_ = declare_parameter<double>("grid.update_angle", 0.05);
     if (mapping_) {
@@ -1340,7 +1340,8 @@ private:
     publish_diagnostics(stamp, diagnostic_msgs::msg::DiagnosticStatus::OK, "ok",
       scan->size(), target_size, score, elapsed_ms, correction, iterations);
     publish_quality_point(px, py, score, stamp);
-    if (mapping_ && !frozen_ && (std::hypot(px - grid_scan_x_, py - grid_scan_y_) >= grid_update_distance_ ||
+    if (mapping_ && !frozen_ && (grid_updates_ < 3 ||
+        std::hypot(px - grid_scan_x_, py - grid_scan_y_) >= grid_update_distance_ ||
         std::abs(std::atan2(std::sin(pyaw - grid_scan_yaw_), std::cos(pyaw - grid_scan_yaw_))) >= grid_update_angle_)) {
       std::lock_guard<std::mutex> lock(mutex_);
       mark_grid(*scan, stamp, px, py, pyaw);
@@ -1786,11 +1787,13 @@ private:
     const double s = std::sin(pyaw);
     double sensor_x = 0.0;
     double sensor_y = 0.0;
+    double sensor_height = 1.32 + grid_base_height_;
     try {
       const auto origin = tf_buffer_->lookupTransform(
         "base_link", "lidar_16_link", tf2::TimePointZero).transform.translation;
       sensor_x = origin.x;
       sensor_y = origin.y;
+      sensor_height = origin.z + grid_base_height_;
     } catch (const tf2::TransformException &) {
       // A standalone scan in base_link may have no separate sensor transform.
     }
@@ -1811,22 +1814,27 @@ private:
       }
     }
 
-    const int hit_delta = (grid_updates_ <= 1) ? 18 : 10;
+    // Reversible log-odds static grid: requires 3 hits (+6 each -> >=18) to confirm an obstacle
+    // and allows low-grazing ground rays (-2 each) to wash out departed dynamic obstacles / noise.
+    constexpr int kHitDelta = 6;
     if (seg_obs) {
-      // 1. Mark close-range verified obstacles with log-odds accumulation (2 hits confirm wall)
+      // 1. Mark verified structural obstacles strictly inside the vehicle height band [min, max]
+      //    (ignores low grass/micro-bumps below min and tree canopies/pergola beams above max).
       for (const auto & p : seg_obs->points) {
+        const double height = p.z + grid_base_height_;
+        if (height < grid_min_height_ || height > grid_max_height_) { continue; }
         const double dist = std::hypot(p.x - sensor_x, p.y - sensor_y);
         if (dist > grid_obstacle_max_range_) { continue; }
-        update_cell_log_odds(grid_index(px + c * p.x - s * p.y), grid_index(py + s * p.x + c * p.y), hit_delta);
+        update_cell_log_odds(grid_index(px + c * p.x - s * p.y), grid_index(py + s * p.x + c * p.y), kHitDelta, false);
       }
       // 2. Raytrace free space along verified ground returns and low-level obstacles only
-      //    (high 3D returns fly over low curbs/flowerbeds and must never clear ground-level walls)
+      //    (3D ray-height guard in trace_ray ensures overhead rays never erase low curbs/flowerbeds).
       if (seg_gnd) {
         for (const auto & p : seg_gnd->points) {
           const double dist = std::hypot(p.x - sensor_x, p.y - sensor_y);
           if (dist < 0.05 || dist > grid_free_max_range_) { continue; }
           trace_ray(start_x, start_y, grid_index(px + c * p.x - s * p.y),
-            grid_index(py + s * p.x + c * p.y), true);
+            grid_index(py + s * p.x + c * p.y), true, sensor_height, 0.0);
         }
       }
       for (const auto & p : seg_obs->points) {
@@ -1834,22 +1842,22 @@ private:
         const double dist = std::hypot(p.x - sensor_x, p.y - sensor_y);
         if (height > 0.38 || dist < 0.05 || dist > grid_obstacle_max_range_) { continue; }
         trace_ray(start_x, start_y, grid_index(px + c * p.x - s * p.y),
-          grid_index(py + s * p.x + c * p.y), false);
+          grid_index(py + s * p.x + c * p.y), false, sensor_height, std::max(0.0, height));
       }
     } else {
-      // Fallback when segmented clouds are unavailable (still bounded by near range + log-odds)
+      // Fallback when segmented clouds are unavailable (still bounded by height band + reversible log-odds)
       for (const auto & p : scan.points) {
         const double height = p.z + grid_base_height_;
         if (height < grid_min_height_ || height > grid_max_height_ ||
             std::hypot(p.x - sensor_x, p.y - sensor_y) > grid_obstacle_max_range_) { continue; }
-        update_cell_log_odds(grid_index(px + c * p.x - s * p.y), grid_index(py + s * p.x + c * p.y), hit_delta);
+        update_cell_log_odds(grid_index(px + c * p.x - s * p.y), grid_index(py + s * p.x + c * p.y), kHitDelta, false);
       }
       for (const auto & p : scan.points) {
         const double height = p.z + grid_base_height_;
         const double distance = std::hypot(p.x - sensor_x, p.y - sensor_y);
         if (height < -0.15 || height > 0.38 || distance < 0.05 || distance > grid_free_max_range_) { continue; }
         trace_ray(start_x, start_y, grid_index(px + c * p.x - s * p.y),
-          grid_index(py + s * p.x + c * p.y), height < grid_min_height_);
+          grid_index(py + s * p.x + c * p.y), height < grid_min_height_, sensor_height, std::max(0.0, height));
       }
     }
   }
@@ -1862,7 +1870,14 @@ private:
     return x >= 0 && y >= 0 && x < kGridN && y < kGridN;
   }
 
-  void trace_ray(int x, int y, int end_x, int end_y, bool free_endpoint) {
+  void trace_ray(
+    int x, int y, int end_x, int end_y, bool free_endpoint,
+    double sensor_height_above_ground, double end_height_above_ground)
+  {
+    const int start_x = x;
+    const int start_y = y;
+    const double total_dist = std::hypot(
+      static_cast<double>(end_x - start_x), static_cast<double>(end_y - start_y));
     const int dx = std::abs(end_x - x);
     const int dy = -std::abs(end_y - y);
     const int sx = x < end_x ? 1 : -1;
@@ -1870,28 +1885,32 @@ private:
     int error = dx + dy;
     while (inside_grid(x, y)) {
       const size_t idx = static_cast<size_t>(y) * kGridN + x;
-      if (grid_[idx] == 100) { return; }
       if (x == end_x && y == end_y) {
-        if (free_endpoint) { update_cell_log_odds(x, y, -4); }
+        if (free_endpoint) { update_cell_log_odds(x, y, -2, true); }
         return;
       }
-      update_cell_log_odds(x, y, -4);
+      const double frac = total_dist > 1e-3 ?
+        std::clamp(std::hypot(static_cast<double>(x - start_x), static_cast<double>(y - start_y)) / total_dist, 0.0, 1.0) : 1.0;
+      const double z_ray = sensor_height_above_ground + frac * (end_height_above_ground - sensor_height_above_ground);
+      const bool can_erode_occupied = (z_ray <= 0.35);
+      if (grid_[idx] == 100 && !can_erode_occupied) { return; }
+      update_cell_log_odds(x, y, -2, can_erode_occupied);
       const int e2 = 2 * error;
       if (e2 >= dy) { error += dy; x += sx; }
       if (e2 <= dx) { error += dx; y += sy; }
     }
   }
 
-  void update_cell_log_odds(int ix, int iy, int delta) {
+  void update_cell_log_odds(int ix, int iy, int delta, bool can_erode_occupied) {
     if (!inside_grid(ix, iy)) { return; }
     const size_t index = static_cast<size_t>(iy) * kGridN + ix;
-    if (delta < 0 && grid_[index] == 100) { return; }
-    const int next_lo = std::clamp(static_cast<int>(grid_log_odds_[index]) + delta, -24, 48);
+    if (delta < 0 && grid_[index] == 100 && !can_erode_occupied) { return; }
+    const int next_lo = std::clamp(static_cast<int>(grid_log_odds_[index]) + delta, -24, 42);
     grid_log_odds_[index] = static_cast<int8_t>(next_lo);
     int8_t value = grid_[index];
     if (next_lo >= 18) {
       value = 100;
-    } else if (next_lo <= -4) {
+    } else if (next_lo <= 0) {
       value = 0;
     }
     if (grid_[index] == value) { return; }
@@ -1944,6 +1963,28 @@ private:
     }
     const int width = max_x - min_x + 1;
     const int height = max_y - min_y + 1;
+    // Remove isolated 1-pixel (5 cm) speckle noise that has zero occupied 8-neighbors
+    // and at least one free neighbor, avoiding stray dots inflating into corridor blockages.
+    std::vector<int8_t> clean = grid_snapshot;
+    for (int iy = min_y + 1; iy < max_y; ++iy) {
+      for (int ix = min_x + 1; ix < max_x; ++ix) {
+        const size_t idx = static_cast<size_t>(iy) * kGridN + ix;
+        if (grid_snapshot[idx] != 100) { continue; }
+        int occ_neighbors = 0;
+        int free_neighbors = 0;
+        for (int dy = -1; dy <= 1; ++dy) {
+          for (int dx = -1; dx <= 1; ++dx) {
+            if (dx == 0 && dy == 0) { continue; }
+            const int8_t nv = grid_snapshot[static_cast<size_t>(iy + dy) * kGridN + (ix + dx)];
+            if (nv == 100) { ++occ_neighbors; }
+            else if (nv == 0) { ++free_neighbors; }
+          }
+        }
+        if (occ_neighbors == 0 && free_neighbors > 0) {
+          clean[idx] = 0;
+        }
+      }
+    }
     std::ofstream pgm(base_path + ".pgm", std::ios::binary);
     if (!pgm) {
       return false;
@@ -1952,7 +1993,7 @@ private:
     for (int row = 0; row < height; ++row) {
       const int iy = max_y - row;
       for (int col = 0; col < width; ++col) {
-        const int8_t value = grid_snapshot[static_cast<size_t>(iy) * kGridN + (min_x + col)];
+        const int8_t value = clean[static_cast<size_t>(iy) * kGridN + (min_x + col)];
         const uint8_t pixel = value < 0 ? 205 : (value == 0 ? 254 : 0);
         pgm.put(static_cast<char>(pixel));
       }

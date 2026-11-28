@@ -98,7 +98,7 @@ bash scripts/run_workflow_dashboard.sh
 - **融合估计（`core_ekf_node`）**：50 Hz 延迟 EKF 融合 6 状态平面运动模型 `[x, y, yaw, yaw_bias, vx, wz]`，并移植 Autoware `Simple1DFilter` 独立估计 `z / roll / pitch`（含坡度高程预测 `dz = vx · dt · sin(-pitch)` 与 IMU 重力横滚/俯仰软融合）；输出 6-DoF `/ekf/odom` 与 `/ekf/pose_with_covariance`，同时保持 `map -> odom -> base_footprint` 平面 TF 以兼容 Nav2 2D Costmap。
 - **6-DoF NDT（`ndt_node`）**：
   - **定位模式**：分辨率 `2.0 m`、`DIRECT7`、`max_source_points: 1500`、`NVTL > 2.3` 门限。支持近距 6-DoF 快速直连收敛与宽范围 6-DoF Autoware TPE 初始化（200 粒子 + 地面高程估计 `estimate_map_ground_z`），连续 3 帧验证通过才切入 `healthy`。
-  - **建图模式**：起始关键帧按 IMU 重力对齐，全 6-DoF 跟踪与关键帧插入（平移 `1.0 m` 或旋转 `0.35 rad`），同步以 CZM 障碍/地面点云实时投影生成 `/map` 并在存盘时输出一致的 `map.pcd` + `map.pgm/yaml`。
+  - **建图模式**：起始关键帧按 IMU 重力对齐，全 6-DoF 跟踪与关键帧插入（平移 `1.0 m` 或旋转 `0.35 rad`），同步以 CZM 障碍/地面点云实时投影生成 `/map` 并在存盘时输出一致的 `map.pcd` + `map.pgm/yaml`（可逆 Log-Odds 需 3 帧确认、3D 射线高度保护避免误擦矮路沿、结构高度窗 `0.15–1.40 m`、障碍 `8 m` / 空闲 `12 m`、存盘剔除孤立单像素飞点）。
   - **GNSS 策略**：单点非 RTK GNSS 仅用于地理参考与导航粗初始化种子，不接入 EKF 连续跟踪（`ekf_gnss:=false`）。
 
 ### 4.3 Nav2 规划、控制与避障（全原生机制）
@@ -109,8 +109,8 @@ bash scripts/run_workflow_dashboard.sh
 - **局部控制与主动原地旋转**：Nav2 原生 `RotationShimController` 包裹 `MPPIController`——当航向偏差超过 `0.65 rad`（~37°）时，先经 `local_costmap` 碰撞前瞻检查原地转正，再平滑切换 MPPI 循迹；`PathAngleCritic.mode: 0`（正向优先）。
 - **差速到达判定**：`StoppedGoalChecker` 设为 `xy_goal_tolerance: 0.40 m`、`yaw_goal_tolerance: 0.30 rad`（~17°），兼顾差速轮椅横向难微调、角度易对齐的运动学特征。
 - **分层动态避障**：
-  - `local_costmap`（8 m × 8 m）：`voxel_layer`（C16 去地面点云）+ `obstacle_layer`（左右 N10 `/scan_left/self_filtered`、`/scan_right/self_filtered`）+ `inflation_layer`。
-  - `collision_monitor`（位于自车裁剪框之外的三段防护）：
+  - `local_costmap`（8 m × 8 m）：`voxel_layer`（C16 去地面点云，障碍 `0.3–4.5 m`、限高 `1.45 m`、射线清除 `10 m`）+ `obstacle_layer`（左右 N10 `/scan_left/self_filtered`、`/scan_right/self_filtered`，障碍 `0.15–3.5 m` 专补 C16 近距下盲锥、避开远距斜坡扫地）+ `inflation_layer`。
+  - `collision_monitor`（位于自车裁剪框之外的三段防护，`/scan_nav` 限距 `5.0 m` / 离地 `≤ 1.43 m`）：
     - `PolygonStop`（硬停）：`x ∈ [-0.53, +1.06]`、`y ∈ [-0.50, +0.50]`，`min_points: 2`（自车裁剪外前留 `14 cm`、侧/后留 `8 cm`）；
     - `PolygonSlowdown`（减速 50%）：`x ∈ [-0.60, +1.35]`、`y ∈ [-0.58, +0.58]`，`min_points: 4`；
     - `FootprintApproach`（动态时间外推）：`time_before_collision: 0.65 s`。

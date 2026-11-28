@@ -1732,8 +1732,10 @@ class Workflow:
             'min_obstacle_height': float(cur.get('min_obstacle_height', 0.08)),
         }
         if mapping:
-            grid_min = cur.get('grid_min_obstacle_height', defaults['min_obstacle_height'])
-            defaults.update(grid_min_obstacle_height=float(grid_min), grid_max_obstacle_height=float(cur.get('grid_max_obstacle_height', 2.0)))
+            defaults.update(
+                grid_min_obstacle_height=float(cur.get('grid_min_obstacle_height', 0.15)),
+                grid_max_obstacle_height=float(cur.get('grid_max_obstacle_height', 1.40)),
+            )
         if not isinstance(settings, dict) or set(settings) - defaults.keys():
             raise ValueError('无效的导航或建图参数')
         values = {**defaults, **settings}
@@ -1750,8 +1752,6 @@ class Workflow:
         if not 0.02 <= values['min_obstacle_height'] <= 0.40:
             raise ValueError('最小障碍高须在 0.02–0.40 m 之间')
         if mapping:
-            if 'min_obstacle_height' in settings and 'grid_min_obstacle_height' not in settings:
-                values['grid_min_obstacle_height'] = values['min_obstacle_height']
             if not 0 <= values['grid_min_obstacle_height'] < values['grid_max_obstacle_height']:
                 raise ValueError('投影高度应满足 0 ≤ 下限 < 上限')
         return values
