@@ -1384,7 +1384,8 @@ class Workflow:
         environment['NAV_CAR_KINEMATIC'] = '0'
         environment['NAV_CAR_URDF_OUTPUT'] = str(run / 'nav_car.urdf')
         environment['GZ_SIM_SYSTEM_PLUGIN_PATH'] = str(self.root / 'install/nav_car_gazebo/lib') + ':' + environment.get('GZ_SIM_SYSTEM_PLUGIN_PATH', '')
-        topics = ['/clock', '/imu/data', '/gnss/fix', '/lidar_16/filtered_points', '/scan_left', '/scan_right',
+        topics = ['/clock', '/imu/data', '/gnss/fix', '/lidar_16/filtered_points',
+                  '/lidar_16/obstacle_points', '/lidar_16/ground_points', '/scan_left', '/scan_right',
                   '/scan_nav', '/ndt/pose_with_covariance', '/ndt/health', '/ndt/keyframes', '/ndt/map_state',
                   '/ndt/map_save_status', '/ndt/initial_alignment', '/nav_car/navigation_ready', '/ekf/pose_with_covariance', '/ekf/odom', '/ekf/twist_with_covariance',
                   '/odom', '/open_loop/twist', '/diagnostics', '/tf', '/tf_static', '/pwm', '/cmd_vel',
@@ -1487,6 +1488,8 @@ class Workflow:
                 '-p', 'use_sim_time:=' + ros_clock, '-p', 'require_navigation_ready:=true',
                 '-p', 'require_known_goal:=' + str(module == 'mapping').lower()],
                 'navigation', bag_env, cpu_affinity=bg_cpus)
+            self.wait(lambda: self.node.count_publishers('/web/navigation_status') > 0,
+                      15.0, 'web navigation interface')
         if drive_session:
             if self.hardware:
                 response = self.request_service('motor_get', GetParameters.Request(names=['track_m']), 6.0)
@@ -1509,6 +1512,7 @@ class Workflow:
             self.wait(lambda: self.calibration_state is not None, 20.0, 'calibration interface')
         if previous_stage and not previous_stop:
             self.service('stop', False)
+            self.wait(lambda: not self.stop_latched, 3.0, '解除驻停')
         if pose is not None:
             self.seed_handoff(pose)
         with self.lock:
@@ -1545,6 +1549,7 @@ class Workflow:
         finally:
             if not was_stopped:
                 self.service('stop', False)
+                self.wait(lambda: not self.stop_latched, 3.0, '解除保存驻停')
 
     def default_sprint_duty(self):
         return 0.60

@@ -14,10 +14,13 @@ find_package(pcl_conversions REQUIRED)
 find_package(PCL REQUIRED COMPONENTS common filters)
 
 add_executable(pointcloud_filter src/pointcloud_filter.cpp)
-target_include_directories(pointcloud_filter PRIVATE ${PCL_INCLUDE_DIRS})
+target_include_directories(pointcloud_filter PRIVATE include ${PCL_INCLUDE_DIRS})
 target_link_libraries(pointcloud_filter ${PCL_LIBRARIES})
 ament_target_dependencies(
   pointcloud_filter rclcpp sensor_msgs diagnostic_msgs tf2 tf2_ros tf2_sensor_msgs pcl_conversions)
+
+install(DIRECTORY include/
+  DESTINATION include)
 
 install(TARGETS pointcloud_filter
   RUNTIME DESTINATION lib/${PROJECT_NAME})

@@ -108,13 +108,13 @@ def generate_launch_description():
             'ndt_resolution': PythonExpression(["'2.0' if '", mode, "' == 'localization' else '1.0'"]),
             'keyframe_distance': PythonExpression(["'0.60' if '", mode, "' == 'calibration' else '1.0'"]),
             'keyframe_angle': PythonExpression(["'0.25' if '", mode, "' == 'calibration' else '0.35'"]),
-            'target_update_distance': 10.0,
+            'target_update_distance': PythonExpression(["'10.0' if '", mode, "' == 'localization' else '2.0'"]),
             'autosave_interval': autosave_interval,
             'wait_for_initial_pose': wait_for_initial_pose,
             'use_odometry': use_odometry,
             'publish_map_tf': PythonExpression(["'false' if '", use_odometry, "' == 'true' else 'true'"]),
             'use_ekf_prediction': PythonExpression([
-                "'true' if '", mode, "' == 'localization' and '", use_odometry, "' == 'true' else 'false'"]),
+                "'true' if '", mode, "' in ('localization', 'mapping') and '", use_odometry, "' == 'true' else 'false'"]),
         }],
         remappings=[('/lidar_16/points', '/lidar_16/filtered_points')],
     )
@@ -182,8 +182,8 @@ def generate_launch_description():
             'use_sim_time': use_sim_time,
             'target_frame': 'base_link',
             'transform_tolerance': 0.3,
-            'min_height': -0.07,
-            'max_height': 0.25,
+            'min_height': -0.35,
+            'max_height': 1.50,
             'angle_min': -math.pi,
             'angle_max': math.pi,
             'angle_increment': 0.00872665,
@@ -194,7 +194,7 @@ def generate_launch_description():
             'inf_epsilon': 1.0,
         }],
         remappings=[
-            ('cloud_in', '/lidar_16/filtered_points'),
+            ('cloud_in', '/lidar_16/obstacle_points'),
             ('scan', '/scan_nav'),
         ],
     )

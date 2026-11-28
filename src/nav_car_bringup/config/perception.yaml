@@ -4,9 +4,27 @@ pointcloud_filter:
     min_range: 0.45
     max_range: 30.0
     voxel_size: 0.12
+    obstacle_voxel_size: 0.10
     self_x: 0.685
     self_center_x: 0.235
     self_y: 0.42
     self_z_min: -0.18
     self_z_max: 1.55
     timeout: 0.5
+    imu_leveling: true
+    imu_max_tilt_deg: 25.0
+    ground_filter.elevation_grid_mode: true
+    ground_filter.global_slope_max_angle_deg: 10.0
+    ground_filter.local_slope_max_angle_deg: 12.0
+    ground_filter.radial_divider_angle_deg: 1.5
+    ground_filter.non_ground_height_threshold: 0.09
+    ground_filter.split_height_distance: 0.09
+    ground_filter.detection_range_z_max: 1.80
+    ground_filter.grid_size_m: 0.50
+    ground_filter.grid_mode_switch_radius: 15.0
+    ground_filter.ground_grid_buffer_size: 4
+    ground_filter.use_recheck_ground_cluster: true
+    ground_filter.use_lowest_point: true
+    ground_filter.wheel_base_m: 0.50
+    ground_filter.vehicle_height_m: 1.35
+    ground_filter.base_height_m: 0.13

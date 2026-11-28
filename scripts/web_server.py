@@ -57,7 +57,7 @@ class MapCache:
         self.node.create_subscription(PointCloud2, cloud3d_topic,
                                       lambda msg: self.on_cloud(msg, 'cloud3d'), qos_profile_sensor_data,
                                       callback_group=self.stream_group)
-        self.node.create_subscription(PointCloud2, '/lidar_16/filtered_points',
+        self.node.create_subscription(PointCloud2, '/lidar_16/obstacle_points',
                                       lambda msg: self.on_cloud(msg, 'obstacle3d'), qos_profile_sensor_data,
                                       callback_group=self.stream_group)
         for side in ('left', 'right'):
@@ -146,7 +146,7 @@ class MapCache:
                 distances = np.linalg.norm(points - [sensor.x, sensor.y, sensor.z], axis=1)
             except TransformException:
                 return False
-            mask = (relative[:, 2] >= 0.08) & (relative[:, 2] <= 2.0) & (distances >= 0.3) & (distances <= 8.0)
+            mask = (distances >= 0.3) & (distances <= 10.0)
             packet = {'obstacle3d': self.xy(in_map[mask])}
         self.cloud_pub.publish(String(data=json.dumps(packet, separators=(',', ':'))))
         return True

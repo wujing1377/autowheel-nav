@@ -10,8 +10,10 @@ core_ekf:
     twist_measurement.twist_smoothing_steps: 2
     twist_measurement.twist_gate_dist: 46.1
     process_noise.proc_stddev_yaw_c: 0.005
-    process_noise.proc_stddev_vx_c: 10.0
-    process_noise.proc_stddev_wz_c: 5.0
+    process_noise.proc_stddev_vx_c: 2.5
+    process_noise.proc_stddev_wz_c: 1.8
+    stop_filter.vx_threshold: 0.04
+    stop_filter.wz_threshold: 0.02
     sources.imu: true
     sources.ndt: true
     sources.gnss: false

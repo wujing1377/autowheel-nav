@@ -137,8 +137,30 @@ public:
     grid_min_height_ = declare_parameter<double>("grid.min_obstacle_height", 0.08);
     grid_max_height_ = declare_parameter<double>("grid.max_obstacle_height", 2.0);
     grid_base_height_ = declare_parameter<double>("grid.base_height", 0.13);
+    grid_obstacle_max_range_ = declare_parameter<double>("grid.obstacle_max_range", 6.0);
+    grid_free_max_range_ = declare_parameter<double>("grid.free_max_range", 10.0);
     grid_update_distance_ = declare_parameter<double>("grid.update_distance", 0.08);
     grid_update_angle_ = declare_parameter<double>("grid.update_angle", 0.05);
+    if (mapping_) {
+      obstacle_sub_ = create_subscription<sensor_msgs::msg::PointCloud2>(
+        "/lidar_16/obstacle_points", cloud_qos,
+        [this](const sensor_msgs::msg::PointCloud2::SharedPtr msg) {
+          Cloud::Ptr cloud(new Cloud);
+          pcl::fromROSMsg(*msg, *cloud);
+          std::lock_guard<std::mutex> lock(seg_mutex_);
+          latest_obstacles_ = cloud;
+          latest_obstacles_stamp_ = rclcpp::Time(msg->header.stamp);
+        }, sensor_options);
+      ground_sub_ = create_subscription<sensor_msgs::msg::PointCloud2>(
+        "/lidar_16/ground_points", cloud_qos,
+        [this](const sensor_msgs::msg::PointCloud2::SharedPtr msg) {
+          Cloud::Ptr cloud(new Cloud);
+          pcl::fromROSMsg(*msg, *cloud);
+          std::lock_guard<std::mutex> lock(seg_mutex_);
+          latest_ground_ = cloud;
+          latest_ground_stamp_ = rclcpp::Time(msg->header.stamp);
+        }, sensor_options);
+    }
     scan_timeout_ = declare_parameter<double>("tracking.scan_timeout", 0.75);
     tracking_warn_age_ = declare_parameter<double>("tracking.warn_age", 0.65);
     tracking_lost_age_ = declare_parameter<double>("tracking.lost_age", 1.50);
@@ -406,6 +428,7 @@ private:
     pose.header.frame_id = "map";
     pose.pose.pose.position.x = x_;
     pose.pose.pose.position.y = y_;
+    pose.pose.pose.position.z = z_;
     tf2::Quaternion q;
     q.setRPY(0.0, 0.0, yaw_);
     pose.pose.pose.orientation.x = q.x();
@@ -708,11 +731,33 @@ private:
   struct AlignmentCandidate {
     double x{0.0};
     double y{0.0};
+    double z{0.0};
     double yaw{0.0};
     double score{-1.0};
     int iterations{0};
     bool valid{false};
   };
+
+  // Lightweight Autoware map_height_fitter: estimate base_link z on the pointcloud map at (rx, ry).
+  double estimate_map_ground_z(double rx, double ry) const
+  {
+    if (!map_ || map_->empty()) { return 0.0; }
+    std::vector<float> zs;
+    zs.reserve(256);
+    constexpr double kSearchR2 = 3.5 * 3.5;
+    for (const auto & p : map_->points) {
+      const double dx = p.x - rx;
+      const double dy = p.y - ry;
+      if (dx * dx + dy * dy <= kSearchR2 && std::isfinite(p.z) && std::abs(p.z) < 4.5f) {
+        zs.push_back(p.z);
+      }
+    }
+    if (zs.size() < 15) { return 0.0; }
+    const size_t idx = std::min(zs.size() - 1, zs.size() / 7);  // ~14th percentile = ground floor
+    std::nth_element(zs.begin(), zs.begin() + static_cast<ptrdiff_t>(idx), zs.end());
+    // Map ground sits at -grid_base_height_ when base_link z=0; add grid_base_height_ to recover base_link z.
+    return std::clamp(static_cast<double>(zs[idx]) + grid_base_height_, -4.0, 4.0);
+  }
 
   void attempt_initial_alignment(
     const Cloud::Ptr & scan, const rclcpp::Time & stamp,
@@ -730,6 +775,7 @@ private:
     Cloud best_aligned;
     const double rough_x = initial_x_;
     const double rough_y = initial_y_;
+    const double rough_z = estimate_map_ground_z(rough_x, rough_y);
     const double rough_yaw = initial_yaw_;
     int best_index = -1;
     double best_score = -1.0;
@@ -743,19 +789,20 @@ private:
       get_parameter("ndt_threads").as_int(), 1, 8)));
     ndt_.setInputSource(scan);
     Cloud direct_aligned;
-    ndt_.align(direct_aligned, guess_matrix(rough_x, rough_y, 0.0, rough_yaw));
+    ndt_.align(direct_aligned, guess_matrix(rough_x, rough_y, rough_z, rough_yaw));
     const Eigen::Matrix4f direct_tf = ndt_.getFinalTransformation();
     const double direct_prob = ndt_.getTransformationProbability();
     const double direct_nvtl = ndt_.getNearestVoxelTransformationLikelihood();
     const int direct_iters = ndt_.getFinalNumIteration();
     const double direct_x = direct_tf(0, 3);
     const double direct_y = direct_tf(1, 3);
+    const double direct_z = direct_tf(2, 3);
     const double direct_yaw = std::atan2(direct_tf(1, 0), direct_tf(0, 0));
     const double direct_dyaw = std::atan2(std::sin(direct_yaw - rough_yaw), std::cos(direct_yaw - rough_yaw));
     const bool direct_ok = direct_tf.allFinite() &&
       direct_iters > 0 && direct_iters < core_max_iterations_ &&
       core_score_valid(direct_prob, direct_nvtl) &&
-      std::abs(direct_tf(2, 3)) < 0.30 &&
+      std::abs(direct_z - rough_z) < 0.45 && std::abs(direct_z) < 5.0 &&
       std::hypot(direct_x - rough_x, direct_y - rough_y) < 1.0 &&
       std::abs(direct_dyaw) < 0.35;
     const double sigma_xy = std::sqrt(std::max(initial_covariance_[0], initial_covariance_[7]));
@@ -765,6 +812,7 @@ private:
       AlignmentCandidate seed_candidate;
       seed_candidate.x = direct_x;
       seed_candidate.y = direct_y;
+      seed_candidate.z = direct_z;
       seed_candidate.yaw = direct_yaw;
       seed_candidate.score = direct_nvtl;
       seed_candidate.iterations = direct_iters;
@@ -781,13 +829,14 @@ private:
         AlignmentCandidate candidate;
         candidate.x = result.transform(0, 3);
         candidate.y = result.transform(1, 3);
+        candidate.z = result.transform(2, 3);
         candidate.yaw = std::atan2(result.transform(1, 0), result.transform(0, 0));
         candidate.score = result.likelihood;
         candidate.iterations = result.iterations;
         candidate.valid = result.transform.allFinite() &&
           result.iterations > 0 && result.iterations < core_max_iterations_ &&
           core_score_valid(result.probability, result.likelihood) &&
-          std::abs(result.transform(2, 3)) < 0.30 &&
+          std::abs(candidate.z - rough_z) < 0.60 && std::abs(candidate.z) < 5.0 &&
           std::hypot(candidate.x - rough_x, candidate.y - rough_y) < max_search_radius;
         candidates.push_back(candidate);
         if (candidate.valid && candidate.score > best_score) {
@@ -803,7 +852,7 @@ private:
         return true;
       };
       ndt_.initialize(scan,
-        {rough_x, rough_y, 0.0, 0.0, 0.0, rough_yaw}, initial_covariance_,
+        {rough_x, rough_y, rough_z, 0.0, 0.0, rough_yaw}, initial_covariance_,
         core_particles_, core_startup_trials_, progress);
     }
     std::lock_guard<std::mutex> initial_lock(initial_mutex_);
@@ -836,6 +885,7 @@ private:
       set_map_odom(best.x, best.y, best.yaw, ox, oy, oyaw);
       x_ = best.x;
       y_ = best.y;
+      z_ = best.z;
       yaw_ = best.yaw;
       initial_x_ = x_;
       initial_y_ = y_;
@@ -953,6 +1003,7 @@ private:
     }
     double x = 0.0;
     double y = 0.0;
+    double z = 0.0;
     double yaw = 0.0;
     double x_prev = 0.0;
     double y_prev = 0.0;
@@ -967,14 +1018,15 @@ private:
         y = y_;
         yaw = yaw_;
       }
+      z = z_;
       have_map = have_map_;
       if (have_stamp_) {
         dt = (stamp - last_stamp_).seconds();
       }
     }
     bool ekf_predicted = false;
-    if (!mapping_ && use_ekf_prediction_ && initialization_successes_ >= 3) {
-      ekf_predicted = prediction_buffer_.lookup(stamp.seconds(), x, y, yaw);
+    if (use_ekf_prediction_ && initialization_successes_ >= 3) {
+      ekf_predicted = prediction_buffer_.lookup(stamp.seconds(), x, y, z, yaw);
     }
     prediction_source_ = ekf_predicted ? "global_ekf" : (use_odometry_ ? "local_odometry" : "scan_motion");
     x_prev = x;
@@ -995,6 +1047,7 @@ private:
         set_map_odom(0.0, 0.0, 0.0, ox, oy, oyaw);
         x_ = 0.0;
         y_ = 0.0;
+        z_ = 0.0;
         yaw_ = 0.0;
         have_pose_ = true;
         have_stamp_ = true;
@@ -1003,7 +1056,7 @@ private:
         last_stamp_ = stamp;
         health_ = LocalizationHealth::HEALTHY;
         last_match_at_ = now();
-        mark_grid(*scan, 0.0, 0.0, 0.0);
+        mark_grid(*scan, stamp, 0.0, 0.0, 0.0);
       }
       publish_pose_with_covariance(stamp, 1.0);
       publish_pose_tf(stamp);
@@ -1028,7 +1081,7 @@ private:
     ndt_.setNumThreads(static_cast<int>(std::clamp<int64_t>(
       get_parameter("ndt_threads").as_int(), 1, 8)));
     ndt_.setInputSource(scan);
-    ndt_.align(aligned, guess_matrix(x, y, 0.0, yaw));
+    ndt_.align(aligned, guess_matrix(x, y, z, yaw));
     alignment_time_ms_ = std::chrono::duration<double, std::milli>(
       std::chrono::steady_clock::now() - alignment_started).count();
     last_scan_dt_ = dt;
@@ -1053,7 +1106,8 @@ private:
     if (!mapping_) { publish_likelihood(likelihood); }
     const bool aligned_ok = ndt_.resultUsable() && std::isfinite(score) &&
       (mapping_ ? score >= min_mapping_transform_probability_ : core_score_valid(score, likelihood)) &&
-      std::abs(nz) < 0.30 && correction < correction_limit && std::abs(dyaw) < 0.25 &&
+      std::abs(nz - z) < 0.35 && std::abs(nz) < 5.0 &&
+      correction < correction_limit && std::abs(dyaw) < 0.25 &&
       last_measurement_age_ms_ <= 1000.0 * scan_timeout_;
     publish_debug_markers(stamp, x, y, yaw, nx, ny, nyaw, aligned_ok);
 
@@ -1140,6 +1194,7 @@ private:
       }
       x_ = px;
       y_ = py;
+      z_ = nz;
       yaw_ = pyaw;
       have_pose_ = true;
       have_stamp_ = true;
@@ -1158,7 +1213,7 @@ private:
     if (mapping_ && !frozen_ && (std::hypot(px - grid_scan_x_, py - grid_scan_y_) >= grid_update_distance_ ||
         std::abs(std::atan2(std::sin(pyaw - grid_scan_yaw_), std::cos(pyaw - grid_scan_yaw_))) >= grid_update_angle_)) {
       std::lock_guard<std::mutex> lock(mutex_);
-      mark_grid(*scan, px, py, pyaw);
+      mark_grid(*scan, stamp, px, py, pyaw);
     }
 
     if (!mapping_ || frozen_) {
@@ -1168,7 +1223,7 @@ private:
       return;
     }
     Cloud::Ptr world(new Cloud);
-    pcl::transformPointCloud(*scan, *world, guess_matrix(px, py, 0.0, pyaw));
+    pcl::transformPointCloud(*scan, *world, guess_matrix(px, py, nz, pyaw));
     {
       std::lock_guard<std::mutex> lock(mutex_);
       *map_ += *world;
@@ -1591,7 +1646,7 @@ private:
     }
   }
 
-  void mark_grid(const Cloud & scan, double px, double py, double pyaw) {
+  void mark_grid(const Cloud & scan, const rclcpp::Time & stamp, double px, double py, double pyaw) {
     grid_scan_x_ = px;
     grid_scan_y_ = py;
     grid_scan_yaw_ = pyaw;
@@ -1612,19 +1667,59 @@ private:
     const int start_y = grid_index(py + s * sensor_x + c * sensor_y);
     if (!inside_grid(start_x, start_y)) { return; }
 
-    // Insert hits first. High returns do not validate free space at ground level.
-    for (const auto & p : scan.points) {
-      const double height = p.z + grid_base_height_;
-      if (height < grid_min_height_ || height > grid_max_height_ ||
-          std::hypot(p.x - sensor_x, p.y - sensor_y) > 12.0) { continue; }
-      set_cell(grid_index(px + c * p.x - s * p.y), grid_index(py + s * p.x + c * p.y), 100);
+    // Prefer Autoware CZM ground-segmented obstacle & ground clouds when fresh.
+    Cloud::Ptr seg_obs;
+    Cloud::Ptr seg_gnd;
+    {
+      std::lock_guard<std::mutex> lock(seg_mutex_);
+      if (latest_obstacles_ && std::abs((stamp - latest_obstacles_stamp_).seconds()) <= 0.35) {
+        seg_obs = latest_obstacles_;
+      }
+      if (latest_ground_ && std::abs((stamp - latest_ground_stamp_).seconds()) <= 0.35) {
+        seg_gnd = latest_ground_;
+      }
     }
-    for (const auto & p : scan.points) {
-      const double height = p.z + grid_base_height_;
-      const double distance = std::hypot(p.x - sensor_x, p.y - sensor_y);
-      if (height < -0.10 || height > 0.38 || distance < 0.05 || distance > 12.0) { continue; }
-      trace_ray(start_x, start_y, grid_index(px + c * p.x - s * p.y),
-        grid_index(py + s * p.x + c * p.y), height < grid_min_height_);
+
+    const int hit_delta = (grid_updates_ <= 1) ? 18 : 10;
+    if (seg_obs) {
+      // 1. Mark close-range verified obstacles with log-odds accumulation (2 hits confirm wall)
+      for (const auto & p : seg_obs->points) {
+        const double dist = std::hypot(p.x - sensor_x, p.y - sensor_y);
+        if (dist > grid_obstacle_max_range_) { continue; }
+        update_cell_log_odds(grid_index(px + c * p.x - s * p.y), grid_index(py + s * p.x + c * p.y), hit_delta);
+      }
+      // 2. Raytrace free space along verified ground returns and low-level obstacles only
+      //    (high 3D returns fly over low curbs/flowerbeds and must never clear ground-level walls)
+      if (seg_gnd) {
+        for (const auto & p : seg_gnd->points) {
+          const double dist = std::hypot(p.x - sensor_x, p.y - sensor_y);
+          if (dist < 0.05 || dist > grid_free_max_range_) { continue; }
+          trace_ray(start_x, start_y, grid_index(px + c * p.x - s * p.y),
+            grid_index(py + s * p.x + c * p.y), true);
+        }
+      }
+      for (const auto & p : seg_obs->points) {
+        const double height = p.z + grid_base_height_;
+        const double dist = std::hypot(p.x - sensor_x, p.y - sensor_y);
+        if (height > 0.38 || dist < 0.05 || dist > grid_obstacle_max_range_) { continue; }
+        trace_ray(start_x, start_y, grid_index(px + c * p.x - s * p.y),
+          grid_index(py + s * p.x + c * p.y), false);
+      }
+    } else {
+      // Fallback when segmented clouds are unavailable (still bounded by near range + log-odds)
+      for (const auto & p : scan.points) {
+        const double height = p.z + grid_base_height_;
+        if (height < grid_min_height_ || height > grid_max_height_ ||
+            std::hypot(p.x - sensor_x, p.y - sensor_y) > grid_obstacle_max_range_) { continue; }
+        update_cell_log_odds(grid_index(px + c * p.x - s * p.y), grid_index(py + s * p.x + c * p.y), hit_delta);
+      }
+      for (const auto & p : scan.points) {
+        const double height = p.z + grid_base_height_;
+        const double distance = std::hypot(p.x - sensor_x, p.y - sensor_y);
+        if (height < -0.15 || height > 0.38 || distance < 0.05 || distance > grid_free_max_range_) { continue; }
+        trace_ray(start_x, start_y, grid_index(px + c * p.x - s * p.y),
+          grid_index(py + s * p.x + c * p.y), height < grid_min_height_);
+      }
     }
   }
 
@@ -1643,23 +1738,30 @@ private:
     const int sy = y < end_y ? 1 : -1;
     int error = dx + dy;
     while (inside_grid(x, y)) {
-      if (grid_[static_cast<size_t>(y) * kGridN + x] == 100) { return; }
+      const size_t idx = static_cast<size_t>(y) * kGridN + x;
+      if (grid_[idx] == 100) { return; }
       if (x == end_x && y == end_y) {
-        if (free_endpoint) { set_cell(x, y, 0); }
+        if (free_endpoint) { update_cell_log_odds(x, y, -4); }
         return;
       }
-      set_cell(x, y, 0);
+      update_cell_log_odds(x, y, -4);
       const int e2 = 2 * error;
       if (e2 >= dy) { error += dy; x += sx; }
       if (e2 <= dx) { error += dx; y += sy; }
     }
   }
 
-  void set_cell(int ix, int iy, int8_t value) {
+  void update_cell_log_odds(int ix, int iy, int delta) {
     if (!inside_grid(ix, iy)) { return; }
     const size_t index = static_cast<size_t>(iy) * kGridN + ix;
-    if (value == 0 && grid_[index] == 100) {
-      return;
+    if (delta < 0 && grid_[index] == 100) { return; }
+    const int next_lo = std::clamp(static_cast<int>(grid_log_odds_[index]) + delta, -24, 48);
+    grid_log_odds_[index] = static_cast<int8_t>(next_lo);
+    int8_t value = grid_[index];
+    if (next_lo >= 18) {
+      value = 100;
+    } else if (next_lo <= -4) {
+      value = 0;
     }
     if (grid_[index] == value) { return; }
     grid_[index] = value;
@@ -1810,10 +1912,19 @@ private:
   double quality_y_{0.0};
 
   std::vector<int8_t> grid_ = std::vector<int8_t>(static_cast<size_t>(kGridN) * kGridN, -1);
+  std::vector<int8_t> grid_log_odds_ = std::vector<int8_t>(static_cast<size_t>(kGridN) * kGridN, 0);
   int grid_left_{kGridN}, grid_right_{-1}, grid_bottom_{kGridN}, grid_top_{-1};
   bool grid_dirty_{false};
   double grid_min_height_, grid_max_height_, grid_base_height_;
+  double grid_obstacle_max_range_{6.0}, grid_free_max_range_{10.0};
   double grid_update_distance_, grid_update_angle_;
+  std::mutex seg_mutex_;
+  Cloud::Ptr latest_obstacles_;
+  Cloud::Ptr latest_ground_;
+  rclcpp::Time latest_obstacles_stamp_{0, 0, RCL_ROS_TIME};
+  rclcpp::Time latest_ground_stamp_{0, 0, RCL_ROS_TIME};
+  rclcpp::Subscription<sensor_msgs::msg::PointCloud2>::SharedPtr obstacle_sub_;
+  rclcpp::Subscription<sensor_msgs::msg::PointCloud2>::SharedPtr ground_sub_;
   double grid_scan_x_{0.0}, grid_scan_y_{0.0}, grid_scan_yaw_{0.0};
   uint64_t grid_updates_{0};
   double scan_timeout_, tracking_warn_age_, tracking_lost_age_;

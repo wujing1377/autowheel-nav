@@ -42,8 +42,10 @@ public:
     pose_delay_ = declare_parameter<double>("pose_measurement.pose_additional_delay", 0.0);
     twist_delay_ = declare_parameter<double>("twist_measurement.twist_additional_delay", 0.0);
     proc_yaw_ = declare_parameter<double>("process_noise.proc_stddev_yaw_c", 0.005);
-    proc_vx_ = declare_parameter<double>("process_noise.proc_stddev_vx_c", 10.0);
-    proc_wz_ = declare_parameter<double>("process_noise.proc_stddev_wz_c", 5.0);
+    proc_vx_ = declare_parameter<double>("process_noise.proc_stddev_vx_c", 2.5);
+    proc_wz_ = declare_parameter<double>("process_noise.proc_stddev_wz_c", 1.8);
+    stop_vx_thresh_ = declare_parameter<double>("stop_filter.vx_threshold", 0.04);
+    stop_wz_thresh_ = declare_parameter<double>("stop_filter.wz_threshold", 0.02);
     imu_variance_ = std::pow(declare_parameter<double>("imu.angular_velocity_stddev", 0.03), 2);
     declare_parameter<bool>("gnss.origin_configured", false);
     declare_parameter<double>("gnss.origin_latitude", 0.0);
@@ -169,6 +171,7 @@ private:
     }
     covariance(3, 3) = yaw_bias_ ? 0.0001 : 0.0;
     global_.init(state, covariance, steps_);
+    global_z_ = std::isfinite(p.z) ? p.z : 0.0;
     global_ready_ = true;
     ndt_converged_ = false;
     last_ndt_stamp_ = rclcpp::Time(0, 0, RCL_ROS_TIME);
@@ -186,6 +189,7 @@ private:
         !(covariance_xy[7] > 0.0 && covariance_xy[7] < 1.0) ||
         !(covariance_xy[35] > 0.0 && std::isfinite(covariance_xy[35]))) { return; }
     last_ndt_stamp_ = stamp;
+    const double obs_z = std::isfinite(msg.pose.pose.position.z) ? msg.pose.pose.position.z : global_z_;
     if (!global_ready_ || !ndt_converged_ || reseed) {
       measurements_.erase(std::remove_if(measurements_.begin(), measurements_.end(),
         [](const Measurement & measurement) { return measurement.source < 2; }), measurements_.end());
@@ -201,11 +205,14 @@ private:
       }
       covariance(3, 3) = yaw_bias_ ? 0.0001 : 0.0;
       global_.init(state, covariance, steps_);
+      global_z_ = obs_z;
       global_ready_ = true;
       ndt_converged_ = true;
       ++accepted_[0];
       return;
     }
+    // Lightweight 1D smoothing of z (mirroring Autoware Simple1DFilter)
+    global_z_ = 0.65 * global_z_ + 0.35 * obs_z;
     enqueue(0, msg.header.stamp, {0, 1, 2},
       {msg.pose.pose.position.x, msg.pose.pose.position.y, yaw(msg.pose.pose.orientation)},
       {msg.pose.covariance[0], msg.pose.covariance[7], msg.pose.covariance[35]}, pose_smoothing_);
@@ -296,7 +303,7 @@ private:
     return result;
   }
 
-  nav_msgs::msg::Odometry odometry(Filter & filter, const rclcpp::Time & stamp, const std::string & frame) {
+  nav_msgs::msg::Odometry odometry(Filter & filter, const rclcpp::Time & stamp, const std::string & frame, double z_val = 0.0) {
     const core::Vector6d state = filter.getLatestX();
     const core::Matrix6d covariance = filter.getLatestP();
     nav_msgs::msg::Odometry odom;
@@ -305,6 +312,7 @@ private:
     odom.child_frame_id = "base_footprint";
     odom.pose.pose.position.x = state(0);
     odom.pose.pose.position.y = state(1);
+    odom.pose.pose.position.z = z_val;
     const double heading = state(2) + state(3);
     odom.pose.pose.orientation.z = std::sin(heading / 2.0);
     odom.pose.pose.orientation.w = std::cos(heading / 2.0);
@@ -314,8 +322,9 @@ private:
         odom.pose.covariance[pose_indices[row] * 6 + pose_indices[column]] = covariance(row, column);
       }
     }
-    odom.twist.twist.linear.x = state(4);
-    odom.twist.twist.angular.z = state(5);
+    const bool stopped = (std::abs(state(4)) < stop_vx_thresh_ && std::abs(state(5)) < stop_wz_thresh_);
+    odom.twist.twist.linear.x = stopped ? 0.0 : state(4);
+    odom.twist.twist.angular.z = stopped ? 0.0 : state(5);
     odom.twist.covariance[0] = covariance(4, 4);
     odom.twist.covariance[35] = covariance(5, 5);
     return odom;
@@ -359,7 +368,7 @@ private:
     transforms.push_back(transform(stamp, "odom", "base_footprint",
       local_odom.pose.pose.position.x, local_odom.pose.pose.position.y, local_yaw));
     if (global_ready_) {
-      const auto global_odom = odometry(global_, stamp, "map");
+      const auto global_odom = odometry(global_, stamp, "map", global_z_);
       global_odom_pub_->publish(global_odom);
       Pose pose;
       pose.header = global_odom.header;
@@ -410,6 +419,7 @@ private:
   bool global_ready_{false};
   bool ndt_converged_{false};
   double rate_, pose_gate_, twist_gate_, pose_delay_, twist_delay_, proc_yaw_, proc_vx_, proc_wz_;
+  double stop_vx_thresh_{0.04}, stop_wz_thresh_{0.02}, global_z_{0.0};
   double imu_variance_, gnss_variance_;
   int steps_, pose_smoothing_, twist_smoothing_, ticks_{0};
   double last_time_{-1.0};

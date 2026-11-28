@@ -12,8 +12,9 @@ public:
   void push(const nav_msgs::msg::Odometry & msg) {
     if (msg.header.frame_id != "map") { return; }
     const auto & q = msg.pose.pose.orientation;
+    const double z = std::isfinite(msg.pose.pose.position.z) ? msg.pose.pose.position.z : 0.0;
     Sample sample{msg.header.stamp.sec + msg.header.stamp.nanosec * 1e-9,
-      msg.pose.pose.position.x, msg.pose.pose.position.y,
+      msg.pose.pose.position.x, msg.pose.pose.position.y, z,
       std::atan2(2.0 * (q.w * q.z + q.x * q.y), 1.0 - 2.0 * (q.y * q.y + q.z * q.z)),
       msg.twist.twist.linear.x, msg.twist.twist.angular.z};
     if (!std::isfinite(sample.x) || !std::isfinite(sample.y) || !std::isfinite(sample.yaw) ||
@@ -31,7 +32,7 @@ public:
     minimum_stamp_ = stamp;
   }
 
-  bool lookup(double stamp, double & x, double & y, double & yaw) {
+  bool lookup(double stamp, double & x, double & y, double & z, double & yaw) {
     std::lock_guard<std::mutex> lock(mutex_);
     if (samples_.empty() || stamp < samples_.front().stamp) { return false; }
     for (size_t i = 1; i < samples_.size(); ++i) {
@@ -42,6 +43,7 @@ public:
       const double ratio = (stamp - before.stamp) / (after.stamp - before.stamp);
       x = before.x + ratio * (after.x - before.x);
       y = before.y + ratio * (after.y - before.y);
+      z = before.z + ratio * (after.z - before.z);
       yaw = before.yaw + ratio * wrap(after.yaw - before.yaw);
       return true;
     }
@@ -53,12 +55,13 @@ public:
     const double distance = latest.vx * dt * (std::abs(half) < 1e-6 ? 1.0 : std::sin(half) / half);
     x = latest.x + distance * std::cos(latest.yaw + half);
     y = latest.y + distance * std::sin(latest.yaw + half);
+    z = latest.z;
     yaw = wrap(latest.yaw + turn);
     return true;
   }
 
 private:
-  struct Sample { double stamp, x, y, yaw, vx, wz; };
+  struct Sample { double stamp, x, y, z, yaw, vx, wz; };
   static double wrap(double angle) { return std::atan2(std::sin(angle), std::cos(angle)); }
   std::mutex mutex_;
   std::deque<Sample> samples_;
