@@ -151,43 +151,43 @@
               </label>
             </div>
             <div class="rviz-group-items">
-              <label class="rviz-item"><input type="checkbox" id="show-stop-zone" data-group="safety" checked><span class="sw" style="background:rgba(239,68,68,0.22);border:1.5px dashed #EF4444"></span><span>硬停区</span></label>
+              <label class="rviz-item"><input type="checkbox" id="show-stop-zone" data-group="safety" checked><span class="sw" style="background:rgba(239,68,68,0.22);border:1.5px dashed #EF4444"></span><span>停障区</span></label>
               <label class="rviz-item"><input type="checkbox" id="show-slow-zone" data-group="safety" checked><span class="sw" style="background:rgba(245,158,11,0.12);border:1.5px dashed #F59E0B"></span><span>减速区</span></label>
               <label class="rviz-item"><input type="checkbox" id="show-inflation-zone" data-group="safety"><span class="sw" style="background:transparent;border:1.5px dotted #F59E0B"></span><span>膨胀区</span></label>
-              <label class="rviz-item"><input type="checkbox" id="show-chase3d" data-group="safety" checked><span class="sw" style="background:linear-gradient(135deg,#38BDF8,#FB7185)"></span><span>3D 追尾视图</span></label>
+              <label class="rviz-item"><input type="checkbox" id="show-chase3d" data-group="safety" checked><span class="sw" style="background:linear-gradient(135deg,#38BDF8,#FB7185)"></span><span>实时 3D</span></label>
             </div>
           </div>
         </div>
       </div>
 
-      <!-- 3D Racing Chase-Cam Auxiliary PiP (Top-Right) -->
-      <div id="chase-pip" class="chase-pip glass" aria-label="3D 追尾点云视图">
+      <!-- 3D Live Point Cloud Window (Top-Right) -->
+      <div id="chase-pip" class="chase-pip glass" aria-label="实时三维点云">
         <div class="chase-head">
-          <button type="button" id="chase-collapse-btn" class="chase-title-btn" title="折叠或展开 3D 视图">
+          <button type="button" id="chase-collapse-btn" class="chase-title-btn" title="收起实时 3D">
             <span class="dot cyan"></span>
-            <span>3D 追尾</span>
+            <span>实时 3D</span>
           </button>
           <div class="chase-tools">
-            <button type="button" id="chase-toggle-obs" class="chase-mini active" title="显示障碍点云">障碍</button>
-            <button type="button" id="chase-toggle-gnd" class="chase-mini active" title="显示地面点云">地面</button>
-            <button type="button" id="chase-reset" class="chase-icon" title="复位赛车视角" aria-label="复位视角">↺</button>
-            <button type="button" id="chase-expand" class="chase-icon" title="放大或还原" aria-label="切换大小">⤢</button>
-            <button type="button" id="chase-close" class="chase-icon" title="收起 3D 视图" aria-label="收起">×</button>
+            <button type="button" id="chase-toggle-obs" class="chase-mini active" title="显示障碍物">障碍</button>
+            <button type="button" id="chase-toggle-gnd" class="chase-mini active" title="显示地面">地面</button>
+            <button type="button" id="chase-reset" class="chase-icon" title="恢复默认视角" aria-label="恢复默认视角">↺</button>
+            <button type="button" id="chase-expand" class="chase-icon" title="放大或缩小" aria-label="切换大小">⤢</button>
+            <button type="button" id="chase-close" class="chase-icon" title="收起" aria-label="收起">×</button>
           </div>
         </div>
         <div class="chase-canvas-wrap">
-          <canvas id="chase-3d" aria-label="三维分割点云与轮椅模型"></canvas>
+          <canvas id="chase-3d" aria-label="车周三维点云"></canvas>
           <div class="chase-legend">
             <span><i style="background:#38BDF8"></i>地面</span>
-            <span><i style="background:#FBBF24"></i>矮障</span>
+            <span><i style="background:#FBBF24"></i>低矮</span>
             <span><i style="background:#FB7185"></i>障碍</span>
-            <span><i style="background:#A78BFA"></i>悬空</span>
+            <span><i style="background:#A78BFA"></i>高处</span>
           </div>
         </div>
       </div>
       <button type="button" id="chase-open-pill" class="chase-open-pill glass" hidden>
         <span class="dot cyan"></span>
-        <span>3D 视角</span>
+        <span>实时 3D</span>
       </button>
 
       <div class="vp-bottom-left">

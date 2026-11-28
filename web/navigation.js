@@ -227,9 +227,9 @@ const healthLabels = {
 };
 
 const toolHints = {
-  initial: '在地图按住并拖动设定初始位置与朝向 · 双指可缩放',
-  goal: '在地图按住并拖动设定单点目标与朝向 · 双指可缩放',
-  waypoints: '依次拖动添加多个路径点，完成后点击「出发」',
+  initial: '按住地图拖动，设定位置与朝向',
+  goal: '按住地图拖动，设定目标与朝向',
+  waypoints: '依次拖动添加路径点，完成后点「出发」',
 };
 
 function setFollowVehicle(next) {

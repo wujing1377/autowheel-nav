@@ -414,7 +414,7 @@ export function createChaseView3D(canvas, opts = {}) {
         ctx.fillStyle = 'rgba(148, 163, 184, 0.55)';
         ctx.font = '500 10.5px "Inter", system-ui';
         ctx.textAlign = 'center';
-        ctx.fillText('等待 3D 分割点云…', w * 0.5, h * 0.24);
+        ctx.fillText('等待实时点云…', w * 0.5, h * 0.24);
         ctx.textAlign = 'start';
       }
     }
