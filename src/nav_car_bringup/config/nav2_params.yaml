@@ -35,7 +35,7 @@ controller_server:
     progress_checker:
       plugin: "nav2_controller::SimpleProgressChecker"
       required_movement_radius: 0.15
-      movement_time_allowance: 45.0
+      movement_time_allowance: 8.0
 
     # Diff-drive wheelchair goal tolerance: lateral offset is hard to correct non-holonomically,
     # whereas in-place heading alignment is fast once RotationShim + GoalAngleCritic engage.
@@ -52,7 +52,7 @@ controller_server:
     FollowPath:
       plugin: "nav2_rotation_shim_controller::RotationShimController"
       primary_controller: "nav2_mppi_controller::MPPIController"
-      angular_dist_threshold: 0.65
+      angular_dist_threshold: 0.75
       forward_sampling_distance: 0.50
       rotate_to_heading_angular_vel: 0.65
       max_angular_accel: 1.50
@@ -67,7 +67,7 @@ controller_server:
       iteration_count: 1
       motion_model: "DiffDrive"
       vx_max: 0.50
-      vx_min: -0.20
+      vx_min: 0.0
       vx_std: 0.28
       wz_max: 1.00
       wz_std: 0.50
@@ -285,9 +285,9 @@ behavior_server:
     robot_base_frame: base_link
     transform_tolerance: 0.1
     simulate_ahead_time: 2.0
-    max_rotational_vel: 1.0
-    min_rotational_vel: 0.4
-    rotational_acc_lim: 3.2
+    max_rotational_vel: 0.65
+    min_rotational_vel: 0.40
+    rotational_acc_lim: 2.0
 
 waypoint_follower:
   ros__parameters:
@@ -307,7 +307,7 @@ velocity_smoother:
     scale_velocities: True
     feedback: "OPEN_LOOP"
     max_velocity: [1.2, 0.0, 1.0]
-    min_velocity: [-0.25, 0.0, -1.0]
+    min_velocity: [0.0, 0.0, -1.0]
     max_accel: [0.75, 0.0, 1.5]
     max_decel: [-1.0, 0.0, -2.5]
     odom_topic: "odom"
@@ -333,18 +333,46 @@ collision_monitor:
     stop_pub_timeout: 2.0
     polygons: ["PolygonStop", "PolygonSlowdown", "FootprintApproach"]
     PolygonStop:
-      type: "polygon"
+      type: "velocity_polygon"
       action_type: "stop"
-      points: "[[1.06, 0.50], [1.06, -0.50], [-0.53, -0.50], [-0.53, 0.50]]"
       min_points: 2
       visualize: False
       enabled: True
+      holonomic: false
+      velocity_polygons: ["translation_forward", "rotate_left", "rotate_right", "stopped"]
+      # Forward motion keeps generous front stop margin (+1.06 m) with chamfered front corners.
+      # Directional rotation polygons guard the swept corners (front-left + rear-right for CCW,
+      # front-right + rear-left for CW) while letting the chair turn AWAY from a close side obstacle.
+      translation_forward:
+        points: "[[1.06, 0.34], [1.06, -0.34], [0.90, -0.50], [-0.45, -0.50], [-0.45, 0.50], [0.90, 0.50]]"
+        linear_min: 0.02
+        linear_max: 1.5
+        theta_min: -1.5
+        theta_max: 1.5
+      rotate_left:
+        points: "[[0.92, 0.25], [0.92, -0.25], [0.76, -0.42], [-0.45, -0.50], [-0.45, 0.42], [0.76, 0.50]]"
+        linear_min: -0.05
+        linear_max: 0.02
+        theta_min: 0.02
+        theta_max: 1.5
+      rotate_right:
+        points: "[[0.92, 0.25], [0.92, -0.25], [0.76, -0.50], [-0.45, -0.42], [-0.45, 0.50], [0.76, 0.42]]"
+        linear_min: -0.05
+        linear_max: 0.02
+        theta_min: -1.5
+        theta_max: -0.02
+      stopped:
+        points: "[[0.92, 0.25], [0.92, -0.25], [0.76, -0.45], [-0.45, -0.45], [-0.45, 0.45], [0.76, 0.45]]"
+        linear_min: -1.5
+        linear_max: 1.5
+        theta_min: -1.5
+        theta_max: 1.5
     PolygonSlowdown:
       type: "polygon"
       action_type: "limit"
       points: "[[1.35, 0.58], [1.35, -0.58], [-0.60, -0.58], [-0.60, 0.58]]"
       linear_limit: 0.25
-      angular_limit: 0.85
+      angular_limit: 0.50
       min_points: 4
       visualize: False
       enabled: True

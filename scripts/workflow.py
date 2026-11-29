@@ -1445,7 +1445,10 @@ class Workflow:
             local['inflation_layer']['inflation_radius'] = settings['inflation_radius']
             glob['inflation_layer']['inflation_radius'] = settings['inflation_radius']
             local['voxel_layer']['lidar_3d']['min_obstacle_height'] = settings['min_obstacle_height']
-            collision['PolygonStop']['points'] = self.polygon_stop_points(settings['stop_front_m'])
+            if collision['PolygonStop'].get('type') == 'velocity_polygon':
+                collision['PolygonStop']['translation_forward']['points'] = self.polygon_stop_points(settings['stop_front_m'])
+            else:
+                collision['PolygonStop']['points'] = self.polygon_stop_points(settings['stop_front_m'])
             if 'PolygonSlowdown' in collision:
                 collision['PolygonSlowdown']['points'] = self.polygon_slowdown_points(settings['stop_front_m'])
             obstacle_layers = [layer for layer in (local.get('obstacle_layer'), glob.get('obstacle_layer')) if layer]
@@ -1714,8 +1717,9 @@ class Workflow:
 
     @staticmethod
     def polygon_stop_points(front_m):
-        # Sized outside sensor self-crop box (x in [-0.45, 0.92], y in [-0.42, 0.42]) so live LiDAR hits trigger stop.
-        return f'[[{front_m:.2f}, 0.50], [{front_m:.2f}, -0.50], [-0.53, -0.50], [-0.53, 0.50]]'
+        # Chamfered forward stop envelope outside sensor self-crop box (x in [-0.45, 0.92], y in [-0.42, 0.42]).
+        bevel_x = max(0.84, front_m - 0.16)
+        return f'[[{front_m:.2f}, 0.34], [{front_m:.2f}, -0.34], [{bevel_x:.2f}, -0.50], [-0.45, -0.50], [-0.45, 0.50], [{bevel_x:.2f}, 0.50]]'
 
     @staticmethod
     def polygon_slowdown_points(front_m):
@@ -1777,7 +1781,7 @@ class Workflow:
         if 'nav_speed_mps' in settings and settings['nav_speed_mps'] != prev.get('nav_speed_mps'):
             controller_params.append(('FollowPath.vx_max', settings['nav_speed_mps']))
         if 'stop_front_m' in settings and settings['stop_front_m'] != prev.get('stop_front_m'):
-            collision_params.append(('PolygonStop.points', self.polygon_stop_points(settings['stop_front_m'])))
+            collision_params.append(('PolygonStop.translation_forward.points', self.polygon_stop_points(settings['stop_front_m'])))
             collision_params.append(('PolygonSlowdown.points', self.polygon_slowdown_points(settings['stop_front_m'])))
         if 'inflation_radius' in settings and settings['inflation_radius'] != prev.get('inflation_radius'):
             local_params.append(('inflation_layer.inflation_radius', settings['inflation_radius']))

@@ -1,0 +1,55 @@
+<!--
+  Wheelchair Nav2 Behavior Tree: forward-only navigation with bidirectional
+  in-place rotational recovery (no BackUp due to rear low-obstacle blind spot).
+-->
+<root BTCPP_format="4" main_tree_to_execute="MainTree">
+  <BehaviorTree ID="MainTree">
+    <RecoveryNode number_of_retries="6" name="NavigateRecovery">
+      <PipelineSequence>
+        <ControllerSelector selected_controller="{selected_controller}" default_controller="FollowPath" topic_name="controller_selector"/>
+        <PlannerSelector selected_planner="{selected_planner}" default_planner="GridBased" topic_name="planner_selector"/>
+        <RateController hz="1.0" name="RateControllerComputePathToPose">
+          <RecoveryNode number_of_retries="1" name="RecoveryComputePathToPose">
+            <Fallback name="FallbackComputePathToPose">
+              <ReactiveSequence name="CheckIfNewPathNeeded">
+                <Inverter>
+                  <GlobalUpdatedGoal/>
+                </Inverter>
+                <IsPathValid path="{path}"/>
+              </ReactiveSequence>
+              <ComputePathToPose goal="{goal}" path="{path}" planner_id="{selected_planner}" error_code_id="{compute_path_error_code}"/>
+            </Fallback>
+            <ClearEntireCostmap name="ClearGlobalCostmap-Context" service_name="global_costmap/clear_entirely_global_costmap"/>
+          </RecoveryNode>
+        </RateController>
+        <FollowPath path="{path}" controller_id="{selected_controller}" error_code_id="{follow_path_error_code}"/>
+      </PipelineSequence>
+      <ReactiveFallback name="FallbackRecoveries">
+        <GoalUpdated/>
+        <RoundRobin name="RecoveryActions">
+          <Sequence name="ClearSpinLeftStep">
+            <ClearEntireCostmap name="ClearLocalCostmap-Left" service_name="local_costmap/clear_entirely_local_costmap"/>
+            <Spin name="SpinLeftRecovery" spin_dist="1.05"/>
+            <ForceSuccess>
+              <DriveOnHeading name="StepLeftRecovery" dist_to_travel="1.05" speed="0.22" time_allowance="6.0"/>
+            </ForceSuccess>
+            <ForceSuccess>
+              <ComputePathToPose goal="{goal}" path="{path}" planner_id="{selected_planner}" error_code_id="{compute_path_error_code}"/>
+            </ForceSuccess>
+          </Sequence>
+          <Sequence name="ClearSpinRightStep">
+            <ClearEntireCostmap name="ClearLocalCostmap-Right" service_name="local_costmap/clear_entirely_local_costmap"/>
+            <Spin name="SpinRightRecovery" spin_dist="-1.35"/>
+            <ForceSuccess>
+              <DriveOnHeading name="StepRightRecovery" dist_to_travel="1.05" speed="0.22" time_allowance="6.0"/>
+            </ForceSuccess>
+            <ForceSuccess>
+              <ComputePathToPose goal="{goal}" path="{path}" planner_id="{selected_planner}" error_code_id="{compute_path_error_code}"/>
+            </ForceSuccess>
+          </Sequence>
+          <Wait name="WaitRecovery" wait_duration="2.5"/>
+        </RoundRobin>
+      </ReactiveFallback>
+    </RecoveryNode>
+  </BehaviorTree>
+</root>

@@ -19,11 +19,15 @@ def generate_launch_description():
     log_level = LaunchConfiguration('log_level')
 
     remappings = [('/tf', 'tf'), ('/tf_static', 'tf_static')]
+    bt_xml = os.path.join(bringup_dir, 'config', 'navigate_no_backup.xml')
     configured_params = ParameterFile(
         RewrittenYaml(
             source_file=params_file,
             root_key=namespace,
-            param_rewrites={'autostart': autostart},
+            param_rewrites={
+                'autostart': autostart,
+                'default_nav_to_pose_bt_xml': bt_xml,
+            },
             convert_types=True,
         ),
         allow_substs=True,
