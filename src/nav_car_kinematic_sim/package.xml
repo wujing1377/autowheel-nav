@@ -4,7 +4,7 @@
   <name>nav_car_kinematic_sim</name>
   <version>0.1.0</version>
   <description>Autoware-style pure kinematic simulator with 3D uneven-terrain following and virtual LiDAR projection from real-captured point clouds.</description>
-  <maintainer email="dev@nav-car.local">nav_car</maintainer>
+  <maintainer email="nav-car-sim@example.com">nav-car-sim</maintainer>
   <license>Apache-2.0</license>
 
   <buildtool_depend>ament_cmake</buildtool_depend>

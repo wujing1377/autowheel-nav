@@ -13,7 +13,7 @@
   "n10": {
     "branch": "N10_V1.0",
     "commit": "bef9d813d108c4dde2523b9d20f76e4936016ee0",
-    "license": "no LICENSE file in source branch",
+    "license": "GPL-3.0-or-later (declared in package.xml and source headers; GPL-3.0 text included at src/third_party/lslidar_n10/LICENSE; isolated external driver process)",
     "source_changes": ["lslidar_driver/src/lslidar_driver.cc: array delete[] and caller-owned packet buffers, preventing double free on rejected packets"],
     "adapter": "Raw /scan_left/vendor retained; /scan_left preserves distances, corrects the angular increment and reports unknown per-ray timing (time_increment=0) because vendor arrays are reordered and stamped at sweep end"
   }

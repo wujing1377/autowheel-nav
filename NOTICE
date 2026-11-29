@@ -1,0 +1,38 @@
+nav-car-sim
+Copyright (c) 2026 nav-car-sim Contributors
+
+This product is licensed under the Apache License, Version 2.0 (see LICENSE).
+It includes and adapts third-party software components listed below and detailed
+in THIRD_PARTY_LICENSES.md.
+
+1. Autoware Core (autoware_kalman_filter, autoware_ekf_localizer,
+   autoware_localization_util, autoware_ndt_scan_matcher, and CZM ground filter
+   adaptation in src/nav_car_perception/include/nav_car_perception/autoware_ground_filter.hpp)
+   Copyright Autoware Foundation / TIER IV, Inc.
+   Licensed under the Apache License, Version 2.0.
+
+2. ndt_omp (src/third_party/ndt_omp and embedded in autoware_ndt_scan_matcher)
+   Copyright (c) 2019, k.koide
+   Licensed under the BSD 2-Clause License.
+
+3. roslibjs (web/roslib.min.js)
+   Copyright (c) 2014, Worcester Polytechnic Institute, Robert Bosch LLC, Yujin Robot.
+   Licensed under the BSD 3-Clause License (see web/ROSLIB-LICENSE).
+
+4. LeiShen C16 ROS 2 Driver (src/third_party/lslidar_c16, external isolated driver process)
+   Copyright 2022 LeiShen Intelligent
+   Licensed under the Apache License, Version 2.0 (package manifest also notes BSD).
+
+5. LeiShen N10 ROS 2 Driver (src/third_party/lslidar_n10, external isolated driver process)
+   Copyright LeiShen Intelligent / Nick Shu
+   Licensed under the GNU General Public License v3.0 or later (see src/third_party/lslidar_n10/LICENSE).
+   Built and executed strictly as an independent external ROS 2 process communicating over
+   standard ROS 2 topics; not linked into Apache-2.0 workspace binaries.
+
+6. Yesense H30 ROS 2 SDK & wjwwood/serial (src/third_party/yesense_h30, external isolated driver process)
+   - serial_ros2: Copyright (c) 2012 William Woodall (MIT License; package manifest notes Apache-2.0)
+   - yesense_interface / yesense_std_ros2: WHEELTEC / Yesense ROS 2 SDK (Apache License 2.0)
+
+7. WHEELTEC G60 GNSS ROS 2 Driver (src/third_party/wheeltec_g60, external isolated driver process)
+   - nmea_msgs / nmea_navsat_driver: Copyright (c) 2013, Eric Perko and ROS contributors
+   Licensed under the BSD 3-Clause License.

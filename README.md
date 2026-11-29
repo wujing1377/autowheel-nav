@@ -2,7 +2,7 @@
 
 后轮差速电动轮椅的 ROS 2 Jazzy 工程，集成 **Autoware Core 1.10.1 对齐的 6-DoF 定位建图**、**Nav2 原生规划/控制/避障**、**Web 工作台**、**ESP32 底盘控制**及 **Gazebo Harmonic 仿真**。
 
-相关文档：[项目交接](HANDOVER.md) · [实机传感器与协议](SENSORS.md) · [轮椅模型](src/nav_car_description/models/wheelchair/README.md) · [底盘固件](firmware/base_controller/README.md)
+相关文档：[项目交接](HANDOVER.md) · [实机传感器与协议](SENSORS.md) · [轮椅模型](src/nav_car_description/models/wheelchair/README.md) · [底盘固件](firmware/base_controller/README.md) · [第三方授权清单](THIRD_PARTY_LICENSES.md)
 
 ---
 
@@ -73,12 +73,16 @@ bash scripts/run_workflow_dashboard.sh
 
 ---
 
-## 3. 仿真场景
+## 3. 仿真方式与场景
 
-工作流与 `bringup.launch.py` 支持两个 Gazebo Harmonic 仿真世界（通过 `world` / `spawn_z` 或工作台场景切换）：
-
-- **`campus.sdf`**（默认）：48 m × 40 m 平坦校园，含中央喷泉环路、建筑群与外环直道。
-- **`terrace_courtyard.sdf`**：参考真实户外斜坡场地构建的 3D 起伏庭院（连续 `C1` 坡面 `z ∈ [-0.51, +0.64] m`、最大坡度 `3.26°`、初始出生点即位于 `1.96°` 斜坡），用于验证 6-DoF 定位建图与斜坡避障；资产由 `src/nav_car_gazebo/scripts/generate_terrace_courtyard.py` 生成。
+1. **Autoware 风格纯运动学实采点云仿真（推荐，无 Gazebo、6 秒启动）**：
+   - 功能包 `nav_car_kinematic_sim`（`kinematic_sim_node`）直接加载任意真机建图产物（`map.pcd` + `map.pgm/yaml`），以 50 Hz 做差速运动学积分与**边开边局部 MAD 去离群 3D 起伏地形贴地拟合**，并以 10 Hz 投影虚拟 C16 球面点云与双 N10 扫描，零改动直通 `pointcloud_filter → Nav2 → collision_monitor → Web 3D 视图`（跳过 NDT）：
+     ```bash
+     bash scripts/run_kinematic_sim.sh /path/to/map_dir
+     ```
+2. **Gazebo Harmonic 物理仿真世界**（用于全栈建图/定位回归）：
+   - **`campus.sdf`**（默认）：48 m × 40 m 平坦校园，含中央喷泉环路、建筑群与外环直道。
+   - **`terrace_courtyard.sdf`**：3D 起伏庭院（连续 `C1` 坡面 `z ∈ [-0.51, +0.64] m`、最大坡度 `3.26°`），由 `src/nav_car_gazebo/scripts/generate_terrace_courtyard.py` 生成。
 
 ---
 
@@ -98,21 +102,21 @@ bash scripts/run_workflow_dashboard.sh
 - **融合估计（`core_ekf_node`）**：50 Hz 延迟 EKF 融合 6 状态平面运动模型 `[x, y, yaw, yaw_bias, vx, wz]`，并移植 Autoware `Simple1DFilter` 独立估计 `z / roll / pitch`（含坡度高程预测 `dz = vx · dt · sin(-pitch)` 与 IMU 重力横滚/俯仰软融合）；输出 6-DoF `/ekf/odom` 与 `/ekf/pose_with_covariance`，同时保持 `map -> odom -> base_footprint` 平面 TF 以兼容 Nav2 2D Costmap。
 - **6-DoF NDT（`ndt_node`）**：
   - **定位模式**：分辨率 `2.0 m`、`DIRECT7`、`max_source_points: 1500`、`NVTL > 2.3` 门限。支持近距 6-DoF 快速直连收敛与宽范围 6-DoF Autoware TPE 初始化（200 粒子 + 地面高程估计 `estimate_map_ground_z`），连续 3 帧验证通过才切入 `healthy`。
-  - **建图模式**：起始关键帧按 IMU 重力对齐，全 6-DoF 跟踪与关键帧插入（平移 `1.0 m` 或旋转 `0.35 rad`），同步以 CZM 障碍/地面点云实时投影生成 `/map` 并在存盘时输出一致的 `map.pcd` + `map.pgm/yaml`（可逆 Log-Odds 需 3 帧确认、3D 射线高度保护避免误擦矮路沿、结构高度窗 `0.15–1.40 m`、障碍 `8 m` / 空闲 `12 m`、存盘剔除孤立单像素飞点）。
+  - **建图模式**：起始关键帧按 IMU 重力对齐，全 6-DoF 跟踪与关键帧插入（平移 `1.0 m` 或旋转 `0.35 rad`），同步以 CZM 障碍/地面点云实时投影生成 `/map`；存盘时在自由路面叠合基于 3D 点云的 **静态 2.5D 保边中值 + Sobel 梯度/台阶软代价**（零固定高度阈值），以 Nav2 原生 `mode: raw` 输出 `map.pcd` + `map.pgm/yaml`。
   - **GNSS 策略**：单点非 RTK GNSS 仅用于地理参考与导航粗初始化种子，不接入 EKF 连续跟踪（`ekf_gnss:=false`）。
 
 ### 4.3 Nav2 规划、控制与避障（全原生机制）
 
-配置位于 [src/nav_car_bringup/config/nav2_params.yaml](src/nav_car_bringup/config/nav2_params.yaml)，由 `nav2_initializer` 等待 `ndt_health == 'healthy'` 后激活：
+配置位于 [src/nav_car_bringup/config/nav2_params.yaml](src/nav_car_bringup/config/nav2_params.yaml) 与 [navigate_no_backup.xml](src/nav_car_bringup/config/navigate_no_backup.xml)，由 `nav2_initializer` 等待 `ndt_health == 'healthy'` 后激活：
 
-- **全局规划（纯静态）**：`global_costmap` 仅启用 `["static_layer", "inflation_layer"]`（`inflation_radius: 0.85 m`、`cost_scaling_factor: 6.0`），不接入实时传感器，配合 `SmacPlanner2D`（`allow_unknown: false`）在建图产出的 `map.pgm` 上规划全局路径。
-- **局部控制与主动原地旋转**：Nav2 原生 `RotationShimController` 包裹 `MPPIController`——当航向偏差超过 `0.65 rad`（~37°）时，先经 `local_costmap` 碰撞前瞻检查原地转正，再平滑切换 MPPI 循迹；`PathAngleCritic.mode: 0`（正向优先）。
-- **差速到达判定**：`StoppedGoalChecker` 设为 `xy_goal_tolerance: 0.40 m`、`yaw_goal_tolerance: 0.30 rad`（~17°），兼顾差速轮椅横向难微调、角度易对齐的运动学特征。
+- **全局规划（纯静态 + 2.5D 软代价）**：`global_costmap` 仅启用 `["static_layer", "inflation_layer"]`（`trinary_costmap: false`、`inflation_radius: 0.85 m`、`cost_scaling_factor: 6.0`），配合 `SmacPlanner2D`（`cost_travel_multiplier: 2.5`）在有平路时自动绕开 2.5D 陡沿/小坎，必经时仍可通行。
+- **局部控制与严禁倒车**：Nav2 原生 `RotationShimController`（`angular_dist_threshold: 0.75 rad`、`0.65 rad/s`）包裹 `MPPIController`（`vx_min: 0.0`），配合无倒车恢复行为树（`ClearLocalCostmap → Spin → DriveOnHeading → ComputePathToPose`）与底盘非零安全低速下限（`0.10 m/s` / `0.35 rad/s`，经实际回传 `/duty/*` 自动与 EKF 开环轮速同步）。
+- **差速到达判定**：`StoppedGoalChecker` 设为 `xy_goal_tolerance: 0.40 m`、`yaw_goal_tolerance: 0.30 rad`（~17°）。
 - **分层动态避障**：
-  - `local_costmap`（8 m × 8 m）：`voxel_layer`（C16 去地面点云，障碍 `0.3–4.5 m`、限高 `1.45 m`、射线清除 `10 m`）+ `obstacle_layer`（左右 N10 `/scan_left/self_filtered`、`/scan_right/self_filtered`，障碍 `0.15–3.5 m` 专补 C16 近距下盲锥、避开远距斜坡扫地）+ `inflation_layer`。
+  - `local_costmap`（8 m × 8 m）：`voxel_layer`（C16 去地面点云，障碍 `0.3–4.5 m`、限高 `1.45 m`、射线清除 `10 m`）+ `obstacle_layer`（左右 N10 `/scan_left/self_filtered`、`/scan_right/self_filtered`，障碍 `0.15–3.5 m`）+ `inflation_layer`。
   - `collision_monitor`（位于自车裁剪框之外的三段防护，`/scan_nav` 限距 `5.0 m` / 离地 `≤ 1.43 m`）：
-    - `PolygonStop`（硬停）：`x ∈ [-0.53, +1.06]`、`y ∈ [-0.50, +0.50]`，`min_points: 2`（自车裁剪外前留 `14 cm`、侧/后留 `8 cm`）；
-    - `PolygonSlowdown`（减速 50%）：`x ∈ [-0.60, +1.35]`、`y ∈ [-0.58, +0.58]`，`min_points: 4`；
+    - `PolygonStop`（`velocity_polygon` 分向硬停）：前进保持前角切角 `x ≤ +1.06 m` 充裕停障距；原地左/右转采用镜像凸 6 边形扫掠包络（双 N10 侧向护航），防前障锁死旋转脱困；
+    - `PolygonSlowdown`（`action_type: "limit"` 仅封顶上限）：`linear_limit: 0.25 m/s`、`angular_limit: 0.50 rad/s`，上限以下速度曲线 1:1 透传；
     - `FootprintApproach`（动态时间外推）：`time_before_collision: 0.65 s`。
 
 ---
@@ -137,3 +141,10 @@ bash scripts/run_workflow_dashboard.sh
 | `/ndt/pose_with_covariance`、`/ndt/health` | 6-DoF NDT 配准输出与健康状态 |
 | `/map` | 建图期实时投影或导航期 `map_server` 发布的静态栅格图 |
 | `/cmd_vel`、`/duty/left`、`/duty/right` | 经 `collision_monitor` 保护后的速度指令与电机占空比 |
+
+---
+
+## 6. 许可证与第三方声明
+
+- 本项目原创代码与三维/场景资产采用 **Apache License 2.0**（见 [LICENSE](LICENSE) 与 [NOTICE](NOTICE)）。
+- 全部第三方依赖与厂商驱动（含 Autoware Core、ndt_omp、roslibjs，以及独立进程隔离运行的 LeiShen C16 / N10 (GPL-3.0) / Yesense H30 / WHEELTEC G60）的授权详情、修改记录与合规边界见 [THIRD_PARTY_LICENSES.md](THIRD_PARTY_LICENSES.md)。
