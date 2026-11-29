@@ -98,9 +98,9 @@ public:
     max_linear_vel_ = declare_parameter<double>("max_linear_vel", 1.2);
     max_angular_vel_ = declare_parameter<double>("max_angular_vel", 1.2);
 
-    terrain_radius_m_ = declare_parameter<double>("terrain_radius_m", 0.90);
-    terrain_band_down_m_ = declare_parameter<double>("terrain_band_down_m", 0.40);
-    terrain_band_up_m_ = declare_parameter<double>("terrain_band_up_m", 0.35);
+    terrain_radius_m_ = declare_parameter<double>("terrain_radius_m", 0.85);
+    terrain_band_down_m_ = declare_parameter<double>("terrain_band_down_m", 0.18);
+    terrain_band_up_m_ = declare_parameter<double>("terrain_band_up_m", 0.18);
     terrain_tau_s_ = declare_parameter<double>("terrain_tau_s", 0.08);
     max_tilt_rad_ = declare_parameter<double>("max_tilt_deg", 24.0) * kPi / 180.0;
 
@@ -232,8 +232,8 @@ public:
 
     RCLCPP_INFO(
       get_logger(),
-      "Kinematic sim ready (Autoware-style, terrain-following): map_points=%zu dem_cells=%zu pose=(%.2f, %.2f, z=%.2f, roll=%.1f deg, pitch=%.1f deg, yaw=%.1f deg)",
-      map_points_.size(), dem_z_.size(), x_, y_, z_,
+      "Kinematic sim ready (Autoware-style, online local terrain-following): map_points=%zu pose=(%.2f, %.2f, z=%.3f, roll=%.1f deg, pitch=%.1f deg, yaw=%.1f deg)",
+      map_points_.size(), x_, y_, z_,
       roll_ * 180.0 / kPi, pitch_ * 180.0 / kPi, yaw_ * 180.0 / kPi);
   }
 
@@ -287,9 +287,6 @@ private:
     }
 
     map_points_.reserve(raw->size());
-    std::unordered_map<int64_t, std::vector<float>> dem_bins;
-    dem_bins.reserve(raw->size() / 6 + 1024);
-
     for (const auto & pt : raw->points) {
       if (!std::isfinite(pt.x) || !std::isfinite(pt.y) || !std::isfinite(pt.z)) {
         continue;
@@ -299,21 +296,6 @@ private:
       const int32_t gx = static_cast<int32_t>(std::floor(pt.x / kSpatialCellM));
       const int32_t gy = static_cast<int32_t>(std::floor(pt.y / kSpatialCellM));
       spatial_grid_[pack_cell(gx, gy)].push_back(idx);
-
-      const int32_t dx = static_cast<int32_t>(std::floor(pt.x / kDemCellM));
-      const int32_t dy = static_cast<int32_t>(std::floor(pt.y / kDemCellM));
-      dem_bins[pack_cell(dx, dy)].push_back(pt.z);
-    }
-
-    dem_z_.reserve(dem_bins.size());
-    for (auto & kv : dem_bins) {
-      auto & zs = kv.second;
-      std::sort(zs.begin(), zs.end());
-      size_t pick = zs.size() >= 3 ? std::min(zs.size() - 1, static_cast<size_t>(0.15 * zs.size())) : 0;
-      while (pick + 1 < zs.size() && (zs[pick + 1] - zs[pick]) > 0.25F) {
-        ++pick;
-      }
-      dem_z_[kv.first] = zs[pick];
     }
 
     if (publish_ndt_map_ && !raw->empty()) {
@@ -330,33 +312,75 @@ private:
     }
   }
 
-  double query_dem_ground(double x, double y, double fallback_z) const {
-    if (dem_z_.empty()) {
+  double estimate_local_ground_mode(double x, double y, double fallback_z) const {
+    if (map_points_.empty()) {
       return fallback_z;
     }
-    const int32_t cx = static_cast<int32_t>(std::floor(x / kDemCellM));
-    const int32_t cy = static_cast<int32_t>(std::floor(y / kDemCellM));
-    std::vector<float> zs;
-    for (int ring = 5; ring <= 14; ring += 3) {
+    std::vector<double> zs;
+    for (double radius : {1.0, 2.0}) {
       zs.clear();
-      for (int ix = cx - ring; ix <= cx + ring; ++ix) {
-        for (int iy = cy - ring; iy <= cy + ring; ++iy) {
-          auto it = dem_z_.find(pack_cell(ix, iy));
-          if (it != dem_z_.end()) {
-            zs.push_back(it->second);
+      const double r2 = radius * radius;
+      const int32_t gx_min = static_cast<int32_t>(std::floor((x - radius) / kSpatialCellM));
+      const int32_t gx_max = static_cast<int32_t>(std::floor((x + radius) / kSpatialCellM));
+      const int32_t gy_min = static_cast<int32_t>(std::floor((y - radius) / kSpatialCellM));
+      const int32_t gy_max = static_cast<int32_t>(std::floor((y + radius) / kSpatialCellM));
+      for (int32_t gx = gx_min; gx <= gx_max; ++gx) {
+        for (int32_t gy = gy_min; gy <= gy_max; ++gy) {
+          auto it = spatial_grid_.find(pack_cell(gx, gy));
+          if (it == spatial_grid_.end()) { continue; }
+          for (uint32_t idx : it->second) {
+            const auto & p = map_points_[idx];
+            const double dx = p.x() - x;
+            const double dy = p.y() - y;
+            if (dx * dx + dy * dy <= r2) {
+              zs.push_back(static_cast<double>(p.z()));
+            }
           }
         }
       }
-      if (zs.size() >= 4) {
-        break;
-      }
+      if (zs.size() >= 10) { break; }
     }
     if (zs.empty()) {
       return fallback_z;
     }
-    std::sort(zs.begin(), zs.end());
-    const size_t lower_n = std::max<size_t>(1, static_cast<size_t>(std::ceil(0.40 * zs.size())));
-    return static_cast<double>(zs[lower_n / 2]);
+
+    // Build 0.05 m Z histogram and pick the lowest dense horizontal cluster (rejecting underground noise and canopies)
+    constexpr double kBinM = 0.05;
+    std::unordered_map<int, int> hist;
+    int min_bin = std::numeric_limits<int>::max();
+    int max_bin = std::numeric_limits<int>::min();
+    for (double zv : zs) {
+      const int b = static_cast<int>(std::floor(zv / kBinM));
+      hist[b]++;
+      min_bin = std::min(min_bin, b);
+      max_bin = std::max(max_bin, b);
+    }
+    int peak_support = 0;
+    for (int b = min_bin; b <= max_bin; ++b) {
+      int sup = hist[b] + hist[b - 1] + hist[b + 1];
+      peak_support = std::max(peak_support, sup);
+    }
+    const int min_support = std::max(4, static_cast<int>(std::ceil(0.20 * peak_support)));
+    int ground_bin = min_bin;
+    for (int b = min_bin; b <= max_bin; ++b) {
+      int sup = hist[b] + hist[b - 1] + hist[b + 1];
+      if (sup >= min_support) {
+        ground_bin = b;
+        break;
+      }
+    }
+    const double mode_z = (ground_bin + 0.5) * kBinM;
+    std::vector<double> cluster;
+    for (double zv : zs) {
+      if (std::abs(zv - mode_z) <= 0.14) {
+        cluster.push_back(zv);
+      }
+    }
+    if (cluster.empty()) {
+      return fallback_z;
+    }
+    std::sort(cluster.begin(), cluster.end());
+    return cluster[cluster.size() / 2];
   }
 
   bool fit_terrain_plane(
@@ -370,10 +394,13 @@ private:
       return false;
     }
 
-    constexpr double kSubCell = 0.20;
-    constexpr int kHalf = 5;
-    constexpr int kDim = 2 * kHalf + 1;
-    std::array<std::vector<float>, kDim * kDim> bins;
+    struct RawPt {
+      double dx;
+      double dy;
+      double z;
+    };
+    std::vector<RawPt> cands;
+    cands.reserve(256);
 
     const double r_sq = terrain_radius_m_ * terrain_radius_m_;
     const double z_min = z_ref - terrain_band_down_m_;
@@ -400,12 +427,42 @@ private:
           if (dx * dx + dy * dy > r_sq) {
             continue;
           }
-          const int bx = static_cast<int>(std::floor(dx / kSubCell)) + kHalf;
-          const int by = static_cast<int>(std::floor(dy / kSubCell)) + kHalf;
-          if (bx >= 0 && bx < kDim && by >= 0 && by < kDim) {
-            bins[bx * kDim + by].push_back(p.z());
-          }
+          cands.push_back({dx, dy, static_cast<double>(p.z())});
         }
+      }
+    }
+
+    if (cands.empty()) {
+      return false;
+    }
+
+    // Robust MAD outlier rejection around local median height
+    std::vector<double> all_z;
+    all_z.reserve(cands.size());
+    for (const auto & c : cands) { all_z.push_back(c.z); }
+    std::sort(all_z.begin(), all_z.end());
+    const double z_med = all_z[all_z.size() / 2];
+
+    std::vector<double> abs_dev;
+    abs_dev.reserve(all_z.size());
+    for (double zv : all_z) { abs_dev.push_back(std::abs(zv - z_med)); }
+    std::sort(abs_dev.begin(), abs_dev.end());
+    const double mad = 1.4826 * abs_dev[abs_dev.size() / 2];
+    const double mad_thresh = std::clamp(2.5 * mad, 0.05, 0.14);
+
+    constexpr double kSubCell = 0.20;
+    constexpr int kHalf = 5;
+    constexpr int kDim = 2 * kHalf + 1;
+    std::array<std::vector<double>, kDim * kDim> bins;
+
+    for (const auto & c : cands) {
+      if (std::abs(c.z - z_med) > mad_thresh) {
+        continue;
+      }
+      const int bx = static_cast<int>(std::floor(c.dx / kSubCell)) + kHalf;
+      const int by = static_cast<int>(std::floor(c.dy / kSubCell)) + kHalf;
+      if (bx >= 0 && bx < kDim && by >= 0 && by < kDim) {
+        bins[bx * kDim + by].push_back(c.z);
       }
     }
 
@@ -417,7 +474,7 @@ private:
     };
     std::vector<Sample> samples;
     samples.reserve(kDim * kDim);
-    const double inv_2sigma2 = 1.0 / (2.0 * 0.55 * 0.55);
+    const double inv_2sigma2 = 1.0 / (2.0 * 0.50 * 0.50);
 
     for (int bx = 0; bx < kDim; ++bx) {
       for (int by = 0; by < kDim; ++by) {
@@ -426,11 +483,11 @@ private:
           continue;
         }
         std::sort(zs.begin(), zs.end());
-        size_t pick = zs.size() >= 3 ? std::min(zs.size() - 1, static_cast<size_t>(0.15 * zs.size())) : 0;
+        const double z_cell_med = zs[zs.size() / 2];
         const double dx = (bx - kHalf + 0.5) * kSubCell;
         const double dy = (by - kHalf + 0.5) * kSubCell;
         const double w = std::exp(-(dx * dx + dy * dy) * inv_2sigma2);
-        samples.push_back({dx, dy, static_cast<double>(zs[pick]), w});
+        samples.push_back({dx, dy, z_cell_med, w});
       }
     }
 
@@ -470,12 +527,12 @@ private:
       return false;
     }
 
-    // One robust IRLS pass to reject curb/wall edge sub-cells
+    // Robust IRLS pass rejecting local curb/step outliers (> 6 cm from fitted plane)
     std::vector<Sample> inliers;
     inliers.reserve(samples.size());
     for (const auto & s : samples) {
       const double pred = coeff.x() * s.dx + coeff.y() * s.dy + coeff.z();
-      if (std::abs(s.z - pred) <= 0.12) {
+      if (std::abs(s.z - pred) <= 0.06) {
         inliers.push_back(s);
       }
     }
@@ -506,7 +563,7 @@ private:
     x_ = x;
     y_ = y;
     yaw_ = wrap_angle(yaw);
-    z_ = query_dem_ground(x_, y_, z_);
+    z_ = estimate_local_ground_mode(x_, y_, z_);
     double tz = z_, troll = 0.0, tpitch = 0.0;
     if (fit_terrain_plane(x_, y_, yaw_, z_, tz, troll, tpitch)) {
       z_ = tz;
@@ -550,7 +607,7 @@ private:
         if (!(ls >> ob.height)) { ob.height = 1.20; }
         ob.radius = std::clamp(ob.radius, 0.08, 3.0);
         ob.height = std::clamp(ob.height, 0.15, 3.0);
-        ob.z_base = query_dem_ground(ob.x, ob.y, fallback_z);
+        ob.z_base = estimate_local_ground_mode(ob.x, ob.y, fallback_z);
         parsed.push_back(ob);
       }
     }
@@ -617,7 +674,10 @@ private:
     double target_pitch = 0.0;
     const double at = dt / (terrain_tau_s_ + dt);
     if (fit_terrain_plane(x_, y_, yaw_, z_, target_z, target_roll, target_pitch)) {
-      z_ += at * (target_z - z_);
+      // Continuity guard: keep height changes bounded near current elevation
+      const double max_step_dz = std::max(0.008, std::abs(vx_) * dt * std::tan(max_tilt_rad_) + 0.003);
+      const double dz = std::clamp(target_z - z_, -max_step_dz, max_step_dz);
+      z_ += at * dz;
       roll_ += at * (target_roll - roll_);
       pitch_ += at * (target_pitch - pitch_);
     } else {
@@ -882,7 +942,6 @@ private:
   }
 
   static constexpr double kSpatialCellM = 2.0;
-  static constexpr double kDemCellM = 0.25;
 
   std::string map_pcd_;
   double x_{0.0}, y_{0.0}, z_{0.0};
@@ -923,7 +982,6 @@ private:
 
   std::vector<Eigen::Vector3f> map_points_;
   std::unordered_map<int64_t, std::vector<uint32_t>> spatial_grid_;
-  std::unordered_map<int64_t, float> dem_z_;
   std::vector<VirtualObstacle> obstacles_;
 
   nav_msgs::msg::Path trajectory_;
