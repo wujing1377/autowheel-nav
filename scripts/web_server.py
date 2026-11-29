@@ -350,7 +350,11 @@ def map_png(msg, costmap=False):
     else:
         buf = np.empty((height, width + 1), dtype=np.uint8)
         buf[:, 0] = 0
-        buf[:, 1:] = np.where(grid == 0, 34, np.where(grid > 0, 148, 13)).astype(np.uint8)
+        soft_shade = np.clip(38 + (grid.astype(np.int16) * 7) // 10, 42, 86)
+        buf[:, 1:] = np.where(
+            grid < 0, 13,
+            np.where(grid == 0, 34, np.where(grid >= 100, 148, soft_shade))
+        ).astype(np.uint8)
         ihdr = struct.pack('>IIBBBBB', width, height, 8, 0, 0, 0, 0)
     return (b'\x89PNG\r\n\x1a\n' + png_chunk(b'IHDR', ihdr) +
             png_chunk(b'IDAT', zlib.compress(buf.tobytes(), 1)) + png_chunk(b'IEND', b''))

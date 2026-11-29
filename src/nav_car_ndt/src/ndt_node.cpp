@@ -1693,7 +1693,7 @@ private:
     const std::string temporary_pcd = map_path_ + ".tmp";
     const std::string temporary_grid = grid_path_ + ".tmp";
     if (pcl::io::savePCDFileBinary(temporary_pcd, *snapshot) != 0 ||
-        !write_grid(temporary_grid, grid_snapshot)) {
+        !write_grid(temporary_grid, grid_snapshot, snapshot)) {
       return false;
     }
     return std::rename(temporary_pcd.c_str(), map_path_.c_str()) == 0 &&
@@ -1942,7 +1942,11 @@ private:
     grid_dirty_ = false;
   }
 
-  bool write_grid(const std::string & base_path, const std::vector<int8_t> & grid_snapshot) {
+  bool write_grid(
+    const std::string & base_path,
+    const std::vector<int8_t> & grid_snapshot,
+    const Cloud::ConstPtr & map_cloud = nullptr)
+  {
     int min_x = kGridN;
     int min_y = kGridN;
     int max_x = -1;
@@ -1985,6 +1989,116 @@ private:
         }
       }
     }
+
+    // Static 2.5D traversability soft-cost overlay from 3D map cloud (pure relative local geometry:
+    // step gradient excess + plane-fit roughness + local slope; NEVER uses a fixed Z height).
+    int soft_cells_marked = 0;
+    if (map_cloud && !map_cloud->empty()) {
+      constexpr double kElevCell = 0.25;
+      const double ox = kGridOrigin + min_x * kGridRes;
+      const double oy = kGridOrigin + min_y * kGridRes;
+      const int gw = std::max(1, static_cast<int>(std::ceil(width * kGridRes / kElevCell)));
+      const int gh = std::max(1, static_cast<int>(std::ceil(height * kGridRes / kElevCell)));
+      std::vector<std::vector<float>> bins(static_cast<size_t>(gw) * gh);
+      for (const auto & pt : map_cloud->points) {
+        if (!std::isfinite(pt.x) || !std::isfinite(pt.y) || !std::isfinite(pt.z)) { continue; }
+        const int ix = static_cast<int>(std::floor((pt.x - kGridOrigin) / kGridRes));
+        const int iy = static_cast<int>(std::floor((pt.y - kGridOrigin) / kGridRes));
+        if (ix < min_x || ix > max_x || iy < min_y || iy > max_y) { continue; }
+        if (clean[static_cast<size_t>(iy) * kGridN + ix] != 0) { continue; }
+        const int cx = std::clamp(static_cast<int>(std::floor((pt.x - ox) / kElevCell)), 0, gw - 1);
+        const int cy = std::clamp(static_cast<int>(std::floor((pt.y - oy) / kElevCell)), 0, gh - 1);
+        bins[static_cast<size_t>(cy) * gw + cx].push_back(pt.z);
+      }
+
+      const float kNaN = std::numeric_limits<float>::quiet_NaN();
+      std::vector<float> z_med(static_cast<size_t>(gw) * gh, kNaN);
+      std::vector<float> z_mad(static_cast<size_t>(gw) * gh, 0.0F);
+      for (size_t i = 0; i < bins.size(); ++i) {
+        auto & zs = bins[i];
+        if (zs.size() < 3) { continue; }
+        std::sort(zs.begin(), zs.end());
+        const float z_low = zs[std::min(zs.size() - 1, static_cast<size_t>(0.15 * zs.size()))];
+        std::vector<float> ground;
+        ground.reserve(zs.size());
+        for (float z : zs) {
+          if (z <= z_low + 0.18F) { ground.push_back(z); }
+        }
+        if (ground.size() < 2) { continue; }
+        const float med = ground[ground.size() / 2];
+        std::vector<float> dev;
+        dev.reserve(ground.size());
+        for (float z : ground) { dev.push_back(std::abs(z - med)); }
+        std::sort(dev.begin(), dev.end());
+        z_med[i] = med;
+        z_mad[i] = 1.4826F * dev[dev.size() / 2];
+      }
+
+      std::vector<int8_t> soft_grid(static_cast<size_t>(gw) * gh, 0);
+      for (int cy = 1; cy < gh - 1; ++cy) {
+        for (int cx = 1; cx < gw - 1; ++cx) {
+          const float zc = z_med[static_cast<size_t>(cy) * gw + cx];
+          if (!std::isfinite(zc)) { continue; }
+          Eigen::Matrix3d A = Eigen::Matrix3d::Zero();
+          Eigen::Vector3d b = Eigen::Vector3d::Zero();
+          std::array<std::array<double, 3>, 9> samples;
+          int n_samp = 0;
+          double max_grad = 0.0;
+          for (int dy = -1; dy <= 1; ++dy) {
+            for (int dx = -1; dx <= 1; ++dx) {
+              const float zn = z_med[static_cast<size_t>(cy + dy) * gw + (cx + dx)];
+              if (!std::isfinite(zn) || std::abs(zn - zc) > 0.30F) { continue; }
+              const double px = dx * kElevCell;
+              const double py = dy * kElevCell;
+              const Eigen::Vector3d v(px, py, 1.0);
+              A += v * v.transpose();
+              b += static_cast<double>(zn) * v;
+              samples[n_samp++] = {px, py, static_cast<double>(zn)};
+              if (dx != 0 || dy != 0) {
+                max_grad = std::max(max_grad, std::abs(static_cast<double>(zn - zc)) / (std::hypot(dx, dy) * kElevCell));
+              }
+            }
+          }
+          if (n_samp < 5 || A.determinant() < 1e-7) { continue; }
+          const Eigen::Vector3d coeff = A.ldlt().solve(b);
+          if (!coeff.allFinite()) { continue; }
+          const double tan_slope = std::hypot(coeff.x(), coeff.y());
+          const double slope_deg = std::atan(tan_slope) * 180.0 / M_PI;
+          double sq_err = 0.0;
+          for (int k = 0; k < n_samp; ++k) {
+            const double pred = coeff.x() * samples[k][0] + coeff.y() * samples[k][1] + coeff.z();
+            const double err = samples[k][2] - pred;
+            sq_err += err * err;
+          }
+          const double rms_res = std::sqrt(sq_err / n_samp);
+          const double rough = std::max(rms_res, static_cast<double>(z_mad[static_cast<size_t>(cy) * gw + cx]));
+          const double step_excess = std::max(0.0, max_grad - tan_slope);
+
+          const double c_step = std::clamp((step_excess - 0.22) / 0.28, 0.0, 1.0) * 55.0;
+          const double c_rough = std::clamp((rough - 0.050) / 0.060, 0.0, 1.0) * 45.0;
+          const double c_slope = std::clamp((slope_deg - 10.0) / 8.0, 0.0, 1.0) * 25.0;
+          const int cost = static_cast<int>(std::lround(std::min(65.0, std::max(c_step, c_rough) + 0.5 * c_slope)));
+          if (cost >= 8) {
+            soft_grid[static_cast<size_t>(cy) * gw + cx] = static_cast<int8_t>(cost);
+          }
+        }
+      }
+
+      for (int iy = min_y; iy <= max_y; ++iy) {
+        const int cy = std::clamp(static_cast<int>(std::floor((iy - min_y) * kGridRes / kElevCell)), 0, gh - 1);
+        for (int ix = min_x; ix <= max_x; ++ix) {
+          const size_t idx = static_cast<size_t>(iy) * kGridN + ix;
+          if (clean[idx] != 0) { continue; }
+          const int cx = std::clamp(static_cast<int>(std::floor((ix - min_x) * kGridRes / kElevCell)), 0, gw - 1);
+          const int8_t sc = soft_grid[static_cast<size_t>(cy) * gw + cx];
+          if (sc > 0) {
+            clean[idx] = sc;
+            ++soft_cells_marked;
+          }
+        }
+      }
+    }
+
     std::ofstream pgm(base_path + ".pgm", std::ios::binary);
     if (!pgm) {
       return false;
@@ -1994,7 +2108,8 @@ private:
       const int iy = max_y - row;
       for (int col = 0; col < width; ++col) {
         const int8_t value = clean[static_cast<size_t>(iy) * kGridN + (min_x + col)];
-        const uint8_t pixel = value < 0 ? 205 : (value == 0 ? 254 : 0);
+        // Nav2 mode: raw -> 0=free, 1..99=soft traversability cost, 100=lethal obstacle, 255=unknown(-1)
+        const uint8_t pixel = value < 0 ? 255 : static_cast<uint8_t>(std::clamp<int>(value, 0, 100));
         pgm.put(static_cast<char>(pixel));
       }
     }
@@ -2004,12 +2119,13 @@ private:
       return false;
     }
     yaml << "image: " << grid_path_.substr(grid_path_.find_last_of('/') + 1) << ".pgm\n"
-         << "mode: trinary\n"
+         << "mode: raw\n"
          << "resolution: " << kGridRes << "\n"
          << "origin: [" << (kGridOrigin + min_x * kGridRes) << ", "
          << (kGridOrigin + min_y * kGridRes) << ", 0]\n"
          << "negate: 0\noccupied_thresh: 0.65\nfree_thresh: 0.196\n";
-    RCLCPP_INFO(get_logger(), "save grid %s (%d x %d)", grid_path_.c_str(), width, height);
+    RCLCPP_INFO(get_logger(), "save grid %s (%d x %d, 2.5D soft_cells=%d)",
+      grid_path_.c_str(), width, height, soft_cells_marked);
     return true;
   }
 

@@ -7,17 +7,13 @@ import socket
 import time
 
 from geometry_msgs.msg import Twist
-from nav_msgs.msg import Odometry
 from rcl_interfaces.msg import ParameterDescriptor, SetParametersResult
 import rclpy
 from rclpy.node import Node
-from rclpy.qos import qos_profile_sensor_data
-from sensor_msgs.msg import Imu
 from std_msgs.msg import Bool, Empty, Float64, String
 from std_srvs.srv import SetBool
 
 from nav_car_control.drive_feedforward import DriveFeedforward
-from nav_car_control.stiction_compensator import StictionBreakawayCompensator, load_imu_extrinsics
 
 
 DUTY_SCALE = 1000
@@ -75,9 +71,8 @@ class RealBase(Node):
         self.declare_parameter('track_m', 0.0, startup)
         self.declare_parameter('left_trim_pm', -1)
         self.declare_parameter('right_trim_pm', -1)
-        self.declare_parameter('breakaway_enabled', True, startup)
-        self.declare_parameter('breakaway_max_boost_duty', 0.06, startup)
-        self.declare_parameter('sensors_config_file', '', startup)
+        self.declare_parameter('min_linear_speed', 0.10, startup)
+        self.declare_parameter('min_angular_speed', 0.35, startup)
 
         self.serial_port = self.get_parameter('serial_port').value
         self.host = self.get_parameter('host').value
@@ -128,19 +123,8 @@ class RealBase(Node):
         self.calibration_brake_at = -math.inf
         self.pwm = None
         self.velocity = None
-
-        imu_xyz, imu_rpy = load_imu_extrinsics(self.get_parameter('sensors_config_file').value or None)
-        self.breakaway = StictionBreakawayCompensator(
-            imu_xyz=imu_xyz,
-            imu_rpy=imu_rpy,
-            enabled=self.get_parameter('breakaway_enabled').value,
-            max_boost_duty=float(self.get_parameter('breakaway_max_boost_duty').value),
-        )
-        self._last_breakaway_giveups = 0
-        self.get_logger().info(
-            f'IMU breakaway compensator {"enabled" if self.breakaway.enabled else "disabled"} '
-            f'(imu_xyz={imu_xyz}, imu_rpy={imu_rpy}, max_boost={self.breakaway.max_boost_duty:.2f})'
-        )
+        self.min_linear_speed = max(0.0, float(self.get_parameter('min_linear_speed').value))
+        self.min_angular_speed = max(0.0, float(self.get_parameter('min_angular_speed').value))
 
         self.duties = [self.create_publisher(Float64, f'/duty/{side}', 10) for side in ('left', 'right')]
         self.brakes = [self.create_publisher(Bool, f'/brake/{side}', 10) for side in ('left', 'right')]
@@ -162,8 +146,6 @@ class RealBase(Node):
         self.create_subscription(Twist, '/pwm', self._on_pwm, 1)
         self.create_subscription(Twist, '/cmd_vel', self._on_velocity, 1)
         self.create_subscription(Bool, '/web/manual_control', self._on_manual, 1)
-        self.create_subscription(Imu, '/imu/data', self._on_imu, qos_profile_sensor_data)
-        self.create_subscription(Odometry, '/ekf/odom', self._on_odom, 10)
         self.create_service(SetBool, '/vehicle/stop', self._set_stop)
         self.create_service(SetBool, '/vehicle/coast', self._set_coast)
         self.create_timer(0.02, self._tick)
@@ -346,32 +328,12 @@ class RealBase(Node):
     def _on_manual(self, message):
         if self.manual != message.data:
             self.velocity = None
-            self.breakaway.reset()
         self.manual = message.data
-
-    def _on_imu(self, message):
-        q = message.orientation
-        g = message.angular_velocity
-        a = message.linear_acceleration
-        self.breakaway.update_imu(
-            time.monotonic(),
-            (q.x, q.y, q.z, q.w),
-            (g.x, g.y, g.z),
-            (a.x, a.y, a.z),
-        )
-
-    def _on_odom(self, message):
-        self.breakaway.update_odom(
-            time.monotonic(),
-            message.twist.twist.linear.x,
-            message.twist.twist.angular.z,
-        )
 
     def _clear_commands(self):
         self.joy_pwm = self.joy_cmd_vel = self.joy_raw = self.pwm = self.velocity = None
         self.joy_brake = False
         self.joy_brake_at = 0.0
-        self.breakaway.reset()
 
     def _set_stop(self, request, response):
         self.stop_latched = request.data
@@ -391,6 +353,22 @@ class RealBase(Node):
         response.success = True
         response.message = 'coast requested' if self.coast else 'brake requested'
         return response
+
+    def _apply_safe_speed_floor(self, velocity, yaw):
+        """Enforce a safe non-zero minimum speed on autonomous /cmd_vel so low commands
+        overcome breakaway friction; executed duties are echoed on /duty/{left,right}
+        so open_loop_odometry / EKF stay automatically in sync."""
+        v, w = velocity, yaw
+        if abs(v) < 0.01 and abs(w) < 0.02:
+            return 0.0, 0.0
+        if abs(v) < 0.06 and abs(w) >= 0.02:
+            v = 0.0
+            if self.min_angular_speed > 0.0 and abs(w) < self.min_angular_speed:
+                w = math.copysign(self.min_angular_speed, w)
+            return v, w
+        if abs(v) >= 0.01 and self.min_linear_speed > 0.0 and abs(v) < self.min_linear_speed:
+            v = math.copysign(self.min_linear_speed, v)
+        return v, w
 
     def _velocity_to_duties(self, velocity, yaw):
         if (abs(velocity) < 0.04 and abs(yaw) >= 0.04) or (abs(velocity) < 0.06 and abs(yaw) >= 0.15):
@@ -439,21 +417,11 @@ class RealBase(Node):
         elif self.velocity and now - self.velocity[0] < 0.25:
             _, velocity, yaw = self.velocity
             if not math.isfinite(velocity) or not math.isfinite(yaw):
-                self.breakaway.reset()
                 return BRAKE
-            left_d, right_d = self._velocity_to_duties(velocity, yaw)
-            wheel_duties = self.breakaway.apply(now, velocity, yaw, left_d, right_d)
-            if self.breakaway.gave_up_count != self._last_breakaway_giveups:
-                self._last_breakaway_giveups = self.breakaway.gave_up_count
-                self.get_logger().warning(
-                    'Breakaway boost reached cap without vehicle motion; entering cooldown to prevent pushing obstacle',
-                    throttle_duration_sec=2.0,
-                )
+            velocity, yaw = self._apply_safe_speed_floor(velocity, yaw)
+            wheel_duties = self._velocity_to_duties(velocity, yaw)
         else:
-            self.breakaway.reset()
             return 'C', 0, 0
-        if self.joy_takeover or self.coast or (self.pwm and now - self.pwm[0] < 0.25):
-            self.breakaway.reset()
         if not all(math.isfinite(duty) for duty in wheel_duties):
             return BRAKE
         left, right = (round(DUTY_SCALE * sign * max(-self.max_duty, min(duty, self.max_duty)))

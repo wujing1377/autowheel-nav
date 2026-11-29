@@ -234,6 +234,7 @@ global_costmap:
         plugin: "nav2_costmap_2d::StaticLayer"
         map_subscribe_transient_local: True
         subscribe_to_updates: True
+        trinary_costmap: False
       inflation_layer:
         plugin: "nav2_costmap_2d::InflationLayer"
         cost_scaling_factor: 6.0
@@ -250,7 +251,7 @@ planner_server:
       tolerance: 0.23
       allow_unknown: false
       downsample_costmap: false
-      cost_travel_multiplier: 2.0
+      cost_travel_multiplier: 2.5
       max_planning_time: 0.8
 
 smoother_server:
