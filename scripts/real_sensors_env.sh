@@ -2,11 +2,11 @@
 export ROS_DOMAIN_ID="${ROS_DOMAIN_ID:-44}"
 export RMW_IMPLEMENTATION=rmw_cyclonedds_cpp
 unset ROS_LOCALHOST_ONLY ROS_STATIC_PEERS FASTDDS_BUILTIN_TRANSPORTS FASTDDS_DEFAULT_PROFILES_FILE FASTRTPS_DEFAULT_PROFILES_FILE CYCLONEDDS_URI
-CYCLONEDDS_XML="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)/src/nav_car_bringup/config/cyclonedds_local.xml"
+CYCLONEDDS_XML="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)/src/autowheel_bringup/config/cyclonedds_local.xml"
 export CYCLONEDDS_URI="file://$CYCLONEDDS_XML"
-if [[ "${NAV_CAR_DESKTOP_SERVICE:-}" == 1 ]]; then
+if [[ "${AUTOWHEEL_DESKTOP_SERVICE:-}" == 1 ]]; then
   export ROS_AUTOMATIC_DISCOVERY_RANGE=LOCALHOST
 else
   export ROS_AUTOMATIC_DISCOVERY_RANGE=SYSTEM_DEFAULT
 fi
-export ROS_LOG_DIR="${ROS_LOG_DIR:-/tmp/nav-car-real-ros}"
+export ROS_LOG_DIR="${ROS_LOG_DIR:-/tmp/autowheel-real-ros}"

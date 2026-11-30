@@ -88,7 +88,7 @@ function setChaseVisible(next, fromTree = false) {
 }
 
 // ---- RViz Grouped Display Tree ----
-const LAYER_STORAGE_KEY = 'nav_car_layers_v1';
+const LAYER_STORAGE_KEY = 'autowheel_layers_v1';
 const rvizPanel = byId('rviz-panel');
 const rvizBody = byId('rviz-body');
 const rvizToggle = byId('rviz-toggle');

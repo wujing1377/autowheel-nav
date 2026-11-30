@@ -1,5 +1,5 @@
-nav-car-sim
-Copyright (c) 2026 nav-car-sim Contributors
+autowheel-nav
+Copyright (c) 2026 autowheel-nav Contributors
 
 This product is licensed under the Apache License, Version 2.0 (see LICENSE).
 It includes and adapts third-party software components listed below and detailed
@@ -7,7 +7,7 @@ in THIRD_PARTY_LICENSES.md.
 
 1. Autoware Core (autoware_kalman_filter, autoware_ekf_localizer,
    autoware_localization_util, autoware_ndt_scan_matcher, and CZM ground filter
-   adaptation in src/nav_car_perception/include/nav_car_perception/autoware_ground_filter.hpp)
+   adaptation in src/autowheel_perception/include/autowheel_perception/autoware_ground_filter.hpp)
    Copyright Autoware Foundation / TIER IV, Inc.
    Licensed under the Apache License, Version 2.0.
 

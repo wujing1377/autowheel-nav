@@ -5,10 +5,10 @@ set +u
 source "/opt/ros/${ROS_DISTRO:-jazzy}/setup.bash"
 source "$ROOT/install/setup.bash"
 set -u
-export ROS_DOMAIN_ID="${NAV_CAR_REAL_DOMAIN_ID:-44}"
+export ROS_DOMAIN_ID="${AUTOWHEEL_REAL_DOMAIN_ID:-44}"
 unset ROS_DISCOVERY_SERVER ROS_SUPER_CLIENT
 source "$ROOT/scripts/real_sensors_env.sh"
 export PYTHONDONTWRITEBYTECODE=1
 export OMP_WAIT_POLICY=PASSIVE
-export NAV_CAR_HARDWARE_PROFILE="${NAV_CAR_HARDWARE_PROFILE:-$ROOT/src/nav_car_bringup/config/cv15s_hardware.json}"
+export AUTOWHEEL_HARDWARE_PROFILE="${AUTOWHEEL_HARDWARE_PROFILE:-$ROOT/src/autowheel_bringup/config/cv15s_hardware.json}"
 exec python3 "$ROOT/scripts/run_real_base.py"

@@ -8,7 +8,7 @@ source /opt/ros/jazzy/setup.bash
 source "$ROOT/install/setup.bash"
 set -u
 cd "$ROOT"
-exec ros2 launch nav_car_bringup kinematic_sim.launch.py \
+exec ros2 launch autowheel_bringup kinematic_sim.launch.py \
   "repo_root:=$ROOT" \
   "map_dir:=$MAP_DIR" \
   "$@"

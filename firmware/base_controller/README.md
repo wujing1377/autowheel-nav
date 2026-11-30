@@ -1,79 +1,105 @@
-# 轮椅底盘串口控制
+# 轮椅底盘固件与串口控制（ESP32）
 
-每个轮子用两个 GPIO 控制方向和制动，一个 LEDC 输出调速。Windows 通过 COM 与 TCP 双向桥接，ROS 2 底盘节点在 WSL 运行。
+[base_controller.c](main/base_controller.c) 基于 ESP-IDF 实现双轮独立方向/制动/PWM 驱动、物理急停跳线监控、NVS 左右轮配平存储与 UART0 串口通信；ROS 2 侧由 [real_base.py](../../src/autowheel_control/autowheel_control/real_base.py)（在实车部署时由 `autowheel-base.service` 常驻运行）通过 USB 串口（或可选 TCP 串口桥）与之通信。
 
-| D50A 的 CN1 或停机回路 | ESP32 针脚 |
-| --- | --- |
-| 左轮 M1（外排）`P1 / A1 / B1` | `P32 / P33 / P25` |
-| 右轮 M2（内排）`P2 / A2 / B2` | `P26 / P27 / P13` |
-| 外排 CN1 第 1 针 `V` | 右排第 1 针 3V3 |
-| 外排 CN1 第 5 针 `G` | 右排第 14 针 GND |
-| 停机跳线 | 左排第 8 针 P19 ↔ 相邻的第 7 针 GND |
-| UART0 TX / RX | `1 / 3` |
+---
 
-CN1 的 `V` 给隔离输入侧供电，须与 `P/A/B` 的逻辑高电平一致。本车使用 3.3 V，CN1 只接外排第 1 和第 5 针供电，内排第 6 和 X 针留空。ESP32 的左右排按针尖朝上、USB 朝下时区分，排内位置从上往下数。驱动器的电机主电源接 `P+` 和 `P−`。更换旧线束时，先断开电机主电源并移走原来接地的 `P32` 停机线，因为 `P32` 现在是左轮 PWM。
+## 1. 硬件接线与引脚映射
 
-驱动器输入端下拉，保证 ESP32 复位时 A/B 双低。固件的正向为 A 高 B 低，反向为 A 低 B 高。D50A 将 A 高 B 低标为反转，整车前进方向按实际电机接线及左右极性核对。独立的 PWM 脚输出占空比。双低抱闸、双高滑行，这两种模式都把 PWM 拉低。切换方向前至少抱闸 40 ms。默认 PWM 为 20 kHz，在 `idf.py menuconfig` 的 **Wheelchair base controller** 中可调。使用板载 USB-UART 时核对 USB 供电与驱动板 MCU 电源的隔离方式。
+每个驱动轮使用 2 个 GPIO 控制方向与制动，1 个 LEDC 通道输出 20 kHz PWM 占空比：
 
-GPIO19 启用内部上拉。正常运行时用一根短跳线将 P19 与相邻 GND 接通，拔掉跳线时 GPIO 中断直接把两轮 A/B 拉低并锁存，PWM 随后归零。上电时跳线开路也会锁存。重新插回后，用 `/vehicle/stop` 的 `SetBool false` 解除，ESP32 确认后接受新的驱动命令。状态话题 `/vehicle/motor_state` 对应 `ESTOP_OPEN` 和 `ESTOP_LATCHED`。
+| D50A 驱动器 CN1 / 外部回路 | ESP32 GPIO | 说明 |
+| --- | --- | --- |
+| 左轮 M1（外排）`P1 / A1 / B1` | `GPIO32 / GPIO33 / GPIO25` | `P1` 为 PWM（`LEDC_CHANNEL_0`），`A1/B1` 为方向/制动 |
+| 右轮 M2（内排）`P2 / A2 / B2` | `GPIO26 / GPIO27 / GPIO13` | `P2` 为 PWM（`LEDC_CHANNEL_1`），`A2/B2` 为方向/制动 |
+| 外排 CN1 第 1 针 `V` / 第 5 针 `G` | `3V3 / GND` | CN1 `V` 为隔离输入侧供电，须与逻辑电平 3.3 V 一致；内排第 6 和 X 针留空 |
+| 物理急停跳线 | `GPIO19 ↔ GND` | 启用内部上拉；正常短接 GND，断开即触发急停 |
+| 状态指示灯 | `GPIO2` | 板载 LED：手柄接管常亮；跳线急停开路以 200 ms 半周期闪烁 |
+| UART0 TX / RX | `GPIO1 / GPIO3` | 115200 8N1，与上位机 USB-UART 通信 |
 
-## 构建和烧录
+> **安全与接线注意**：
+> - 电机主电源接驱动器 `P+` / `P−`；更换线束前务必先断开电机主电源，并确认无旧版将 `GPIO32` 接地的线束（当前 `GPIO32` 为左轮 PWM）。
+> - 驱动器输入端下拉，保证 ESP32 复位时 `A/B` 双低抱闸。固件定义正向为 `A` 高 `B` 低、反向为 `A` 低 `B` 高；整车左右极性可通过 ROS 参数 `left_sign` / `right_sign`（`+1` / `-1`）适配。
+> - 双低抱闸、双高滑行，两种模式下均拉低 PWM；**换向（正转 ↔ 反转）前强制抱闸等待 40 ms**（`REVERSE_PAUSE_US=40000`）。默认 PWM 频率为 `20000 Hz`，可在 `idf.py menuconfig` → **Wheelchair base controller**（[Kconfig.projbuild](main/Kconfig.projbuild)）中调整。
 
-在 WSL 构建原版 ESP32 固件和 ROS 2 控制包。
+---
+
+## 2. 固件构建与烧录
+
+### 构建固件（Ubuntu / WSL2 ESP-IDF 环境）
 
 ```bash
-cd ~/nav-car-sim/firmware/base_controller
-source ~/esp/v5.5.1/esp-idf/export.sh
+cd /path/to/autowheel-nav/firmware/base_controller
+source /path/to/esp-idf/export.sh
 idf.py build
 idf.py merge-bin
-cd ~/nav-car-sim
+```
+
+同时确保 ROS 2 控制包已编译：
+
+```bash
+cd /path/to/autowheel-nav
 source /opt/ros/jazzy/setup.bash
-colcon build --packages-select nav_car_control
+colcon build --packages-select autowheel_control --cmake-args -DCMAKE_BUILD_TYPE=Release
 ```
 
-先退出占用 COM 口的实车环境。对支持自动复位的 USB 串口桥，从 Windows 运行 esptool。它通过 DTR/RTS 进入 ESP32 ROM 下载模式，写入并验证合并镜像后重启。下例把 `COM6` 和镜像路径换成实际值。
+### 烧录到 ESP32
 
-```powershell
-$image = '\\wsl.localhost\Ubuntu-24.04\home\setsuna\nav-car-sim\firmware\base_controller\build\merged-binary.bin'
-uv tool run --from 'esptool>=4.8,<5' esptool --chip esp32 --port COM6 --before default_reset --after hard_reset write_flash 0x0 $image
-```
+烧录前先停止占用对应串口的服务（如在实车主机上执行 `sudo systemctl stop autowheel-base.service`）：
 
-如果返回 `Wrong boot mode`，按住 BOOT，点按 EN/RST，再松开 BOOT。重试上面的命令时将 `--before default_reset` 改为 `--before no_reset`。 [Espressif ROM 下载模式](https://docs.espressif.com/projects/esptool/en/release-v4/esp32/advanced-topics/boot-mode-selection.html)
+- **Linux（直接在车载主机或本机串口烧录）**：
+  ```bash
+  idf.py -p /dev/ttyUSB0 flash
+  ```
+- **Windows（使用 `esptool` 烧录合并镜像 `build/merged-binary.bin`，将 `COMx` 替换为实际端口）**：
+  ```powershell
+  uv tool run --from "esptool>=4.8,<5" esptool --chip esp32 --port COMx --before default_reset --after hard_reset write_flash 0x0 path\to\merged-binary.bin
+  ```
+  若自动复位进入下载模式失败（返回 `Wrong boot mode`），可按住开发板 `BOOT` 键、短按 `EN/RST` 后松开 `BOOT`，并将 `--before default_reset` 改为 `--before no_reset` 重试。
 
-## QEMU 联调
+烧录完成后，如使用常驻服务别忘了恢复：`sudo systemctl start autowheel-base.service`。
 
-在 WSL 的 ESP-IDF 环境安装 Espressif QEMU。Ubuntu 还需要安装系统依赖。 [Espressif QEMU 指南](https://docs.espressif.com/projects/esp-idf/en/v5.5/esp32/api-guides/tools/qemu.html)
+---
+
+## 3. ROS 2 独立调试
+
+在已配置 `scripts/real_sensors_env.sh` 的环境中，可脱离工作台单独启动底盘节点调试（默认限幅 `max_duty=0.25`，支持本地串口或 TCP 串口桥）：
 
 ```bash
-sudo apt-get install -y libgcrypt20 libglib2.0-0t64 libpixman-1-0 libsdl2-2.0-0 libslirp0
-source ~/esp/v5.5.1/esp-idf/export.sh
-python "$IDF_PATH/tools/idf_tools.py" install qemu-xtensa
-```
-
-在启动台选择「硬件 → ESP32 QEMU → 启动并连接 QEMU」。工作台编译普通固件，在当前环境的日志目录中生成一份 SPI Flash 镜像，运行 QEMU，随后让 /real_base 连接其 UART0 的 WSL 回环地址 127.0.0.1:17007。状态面板在校验通过并收到 ESP32 回执后显示「已握手」。ESP-IDF 路径可通过 NAV_CAR_ESP_IDF 指定。
-
-勾选「连接实物传感器」可同时启动三维雷达、N10、H30 和 G60。在 QEMU 模式下可查看实物传感器状态，车体运动、标定、建图和导航仍需实体底盘。验证 GPIO 电平、PWM 波形和物理急停跳线请使用开发板。
-
-## 实物联调
-
-在启动台的「硬件」区选择「USB 串口」、ESP32 的 COM 口和实物传感器，再点「连接实车」。已有 TCP 桥时可在同一入口填写实际地址。手动联调也可在 Windows PowerShell 启动底盘桥。将 COM7 换成实际端口。
-
-```powershell
-powershell.exe -NoProfile -File .\scripts\win_base_bridge.ps1 -Port COM7
-```
-
-在已有 Windows 回环连通的 WSL 环境中启动底盘节点。使用实机 ROS 域，避免仿真和底盘使用同一组控制话题。
-
-```bash
-cd ~/nav-car-sim
+cd /path/to/autowheel-nav
 source /opt/ros/jazzy/setup.bash
 source install/setup.bash
-source scripts/real_sensors_env.sh
-ros2 run nav_car_control real_base
+AUTOWHEEL_DESKTOP_SERVICE=1 source scripts/real_sensors_env.sh
+
+# 方式 A：直连本地串口（推荐）
+ros2 run autowheel_control real_base --ros-args -p serial_port:=/dev/serial/by-id/<esp32_uart>
+
+# 方式 B：通过外部 TCP 串口桥连接
+ros2 run autowheel_control real_base --ros-args -p host:=127.0.0.1 -p port:=17006
 ```
 
-底盘默认锁存抱闸。看到 `/vehicle/base_connected` 为 true 后，可用 `/vehicle/stop` 的 `SetBool false` 解除锁存。架空初测可发布 `/pwm`，使用 `linear.x` 和 `angular.z` 分别表示直行占空比和差速占空比。默认限幅 `max_duty=0.25`，左右极性用 `left_sign`、`right_sign` 配置。速度接口 `/cmd_vel` 需要实车的 `calibration_file` 和实测 `track_m`。节点复用项目的前馈曲线，`/duty/left`、`/duty/right` 报告 ESP32 回执的占空比。断线重连后须重新解除锁存。
+调试要点：
+- **急停与状态话题**：`/vehicle/base_connected` 表示串口握手状态；`/vehicle/motor_state` 报告 `DISCONNECTED`、`ESTOP_OPEN`（跳线开路）、`BRAKE`、`COAST`、`DRIVE` 或 `MIXED`；`/vehicle/stop_latched` 与服务 `/vehicle/stop`（`std_srvs/srv/SetBool`）用于在 ROS 侧软件锁存/解除急停。
+- **开环占空比测试**：架空驱动轮后可向 `/pwm`（`geometry_msgs/Twist`：`linear.x` 为直行占空比、`angular.z` 为差速占空比）发送小幅测试指令；`/cmd_vel` 速度接口依赖校准后的 `track_m` 与 `calibration_file` 前馈曲线，`/duty/left` 与 `/duty/right` 实时回传 ESP32 实际施加的归一化占空比。
 
-## 串口帧
+---
 
-串口为 115200 8N1，ROS 端每 20 ms 尝试发送一帧，同一时间最多等待一条回执。格式为 ASCII `C,seq,mode,left,right*CRC\n`，回执以 `S` 开头。序号为无符号 16 位整数，占空比范围为 ±1000，CRC 为星号前字节的 CRC-16/CCITT-FALSE，编码为 4 位十六进制。模式 `B` 为制动，`C` 为滑行，`D` 为驱动，`R` 为解除跳线急停锁存。ESP32 在启动或 150 ms 收不到有效命令后回到双低，常规握手使用 `B` 帧。握手前收到驱动或滑行请求，回执模式为 `L`。跳线开路回执为 `E`，插回但仍锁存为 `H`，插回后收到 `R` 才解除并回执 `B`。回执里的占空比表示实际选择的输出，换向等待期间可能为零。
+## 4. 串口通信协议
+
+串口参数为 **115200 8N1**，ROS 端约每 20 ms 发送一帧，同一时刻最多等待一帧回执（超时 300 ms；ESP32 上电或超过 **150 ms** 未收到有效帧时自动进入滑行/停转保护）。
+
+- **帧格式**：
+  - 上行命令：`C,<seq>,<mode>,<left>,<right>*<CRC16>\n`
+  - 下行回执：`S,<seq>,<mode>,<left>,<right>*<CRC16>\n`
+  - `<seq>` 为 0–65535 无符号整数；`<CRC16>` 为 `*` 前全部字节的 **CRC-16/CCITT-FALSE**（4 位大写十六进制）。
+- **命令模式 `<mode>`**（命令字母为小写 `b/c/d/u` 时点亮 `GPIO2` 状态灯，用于手柄接管提示）：
+  - `B`（Brake）：双轮抱闸，`left=0, right=0`
+  - `C`（Coast）：双轮滑行，`left=0, right=0`
+  - `D`（Drive）：带 NVS 配平系数的占空比驱动，`left/right ∈ [-1000, +1000]`
+  - `U`（Untrimmed Drive）：绕过 NVS 配平的原始占空比驱动（用于油门/配平标定），`left/right ∈ [-1000, +1000]`
+  - `T`（Write Trim）：将左右轮千分比配平写入 ESP32 NVS 并回执，`left/right ∈ [500, 1500]`
+  - `Q`（Query Trim）：查询当前 NVS 存储的左右轮配平值，`left=0, right=0`
+- **回执模式 `<mode>`**：
+  - `B / C / D / U`：当前实际输出模式及经换向延时/限幅后的实际占空比（换向等待期间占空比可能为 `0`）
+  - `E`：物理急停跳线（`GPIO19`）处于开路状态，双轮强制抱闸，回执 `0,0`
+  - `T`：返回当前生效的左右轮 NVS 配平千分比（`[500, 1500]`）

@@ -20,8 +20,8 @@ if (( EUID != 0 )); then
   sudo -v
   admin=(sudo -n)
 fi
-"${admin[@]}" install -m 0644 "$ROOT/scripts/ros.key" /usr/share/keyrings/nav-car-ros-archive-keyring.gpg
-printf 'deb [arch=%s signed-by=/usr/share/keyrings/nav-car-ros-archive-keyring.gpg] https://mirrors.tuna.tsinghua.edu.cn/ros2/ubuntu noble main\n' "$(dpkg --print-architecture)" | "${admin[@]}" tee /etc/apt/sources.list.d/nav-car-ros2.list >/dev/null
+"${admin[@]}" install -m 0644 "$ROOT/scripts/ros.key" /usr/share/keyrings/autowheel-ros-archive-keyring.gpg
+printf 'deb [arch=%s signed-by=/usr/share/keyrings/autowheel-ros-archive-keyring.gpg] https://mirrors.tuna.tsinghua.edu.cn/ros2/ubuntu noble main\n' "$(dpkg --print-architecture)" | "${admin[@]}" tee /etc/apt/sources.list.d/autowheel-ros2.list >/dev/null
 "${admin[@]}" apt-get update
 "${admin[@]}" apt-get install -y --no-install-recommends \
   ca-certificates curl gnupg build-essential cmake pkg-config \

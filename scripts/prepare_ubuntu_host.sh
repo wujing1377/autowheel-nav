@@ -8,7 +8,7 @@ interface="${1:?Pass the dedicated C16 Ethernet interface}"
 }
 [[ -d "/sys/class/net/$interface" && ! -d "/sys/class/net/$interface/wireless" && "$interface" != lo ]]
 usermod -aG dialout "$SUDO_USER"
-profile=nav-car-c16
+profile=autowheel-c16
 if ! nmcli -g connection.uuid connection show "$profile" >/dev/null 2>&1; then
   nmcli connection add type ethernet ifname "$interface" con-name "$profile" \
     connection.autoconnect-priority 100 ipv4.method manual ipv4.addresses 192.168.1.102/32 \

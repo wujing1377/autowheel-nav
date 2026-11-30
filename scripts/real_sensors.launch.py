@@ -12,7 +12,7 @@ from launch_ros.actions import Node
 
 def generate_launch_description():
     root = Path(__file__).resolve().parents[1]
-    config = yaml.safe_load((root / 'src/nav_car_bringup/config/real_sensors.yaml').read_text())
+    config = yaml.safe_load((root / 'src/autowheel_bringup/config/real_sensors.yaml').read_text())
     sensor = ExecuteProcess(cmd=[sys.executable, str(root / 'scripts/real_sensors_node.py'),
                                  '--ros-args', '-p', 'use_sim_time:=false'], output='screen')
     self_filter = ExecuteProcess(cmd=[sys.executable, str(root / 'scripts/lidar_self_filter.py'),
@@ -64,7 +64,7 @@ def generate_launch_description():
                           parameters=[{'use_sim_time': False}], output='screen'))
     nodes.extend([
         Node(package='rviz2', executable='rviz2', name='real_sensors_rviz',
-             arguments=['-d', str(root / 'src/nav_car_bringup/rviz/real_sensors.rviz')],
+             arguments=['-d', str(root / 'src/autowheel_bringup/rviz/real_sensors.rviz')],
              parameters=[{'use_sim_time': False}], condition=IfCondition(LaunchConfiguration('rviz'))),
         Node(package='rosbridge_server', executable='rosbridge_websocket',
              parameters=[{'use_sim_time': False, 'address': '127.0.0.1', 'port': 9091}],

@@ -31,8 +31,8 @@ from rclpy.qos import DurabilityPolicy, QoSProfile, ReliabilityPolicy
 from std_msgs.msg import Bool, Empty, String
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from nav_car_control.drive_feedforward import DriveFeedforward
-from nav_car_control.xbox_gamepad import apply_deadzone, shape_curve
+from autowheel_control.drive_feedforward import DriveFeedforward
+from autowheel_control.xbox_gamepad import apply_deadzone, shape_curve
 from simulation_reference import SimulationReference
 
 
@@ -116,12 +116,12 @@ def main():
     if not os.environ.get('ROS_DOMAIN_ID'):
         os.environ['ROS_DOMAIN_ID'] = '67'
     if not os.environ.get('GZ_PARTITION'):
-        os.environ['GZ_PARTITION'] = 'nav-car-workflow-e2e'
+        os.environ['GZ_PARTITION'] = 'autowheel-workflow-e2e'
     os.environ.setdefault('GZ_IP', '127.0.0.1')
     os.environ['RMW_IMPLEMENTATION'] = 'rmw_cyclonedds_cpp'
     os.environ.pop('FASTDDS_BUILTIN_TRANSPORTS', None)
     os.environ['ROS_AUTOMATIC_DISCOVERY_RANGE'] = 'LOCALHOST'
-    os.environ['CYCLONEDDS_URI'] = f"file://{root / 'src/nav_car_bringup/config/cyclonedds_local.xml'}"
+    os.environ['CYCLONEDDS_URI'] = f"file://{root / 'src/autowheel_bringup/config/cyclonedds_local.xml'}"
 
     check_reverse_steering_alignment()
     factory = DriveFeedforward(str(root / 'calibration/drive.json'))

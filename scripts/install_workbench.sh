@@ -20,9 +20,9 @@ Type=simple
 User=$account
 SupplementaryGroups=render video
 WorkingDirectory=$ROOT
-Environment="NAV_CAR_HARDWARE_PROFILE=$profile"
-Environment=NAV_CAR_WORKBENCH_MODE=hardware
-Environment=NAV_CAR_DESKTOP_SERVICE=1
+Environment="AUTOWHEEL_HARDWARE_PROFILE=$profile"
+Environment=AUTOWHEEL_WORKBENCH_MODE=hardware
+Environment=AUTOWHEEL_DESKTOP_SERVICE=1
 Environment=OMP_WAIT_POLICY=PASSIVE
 Environment=OMP_NUM_THREADS=1
 Environment=OPENBLAS_NUM_THREADS=1
@@ -38,11 +38,11 @@ TimeoutStopSec=120
 [Install]
 WantedBy=multi-user.target
 EOF
-sudo install -m 0644 "$unit" /etc/systemd/system/nav-car-workbench.service
+sudo install -m 0644 "$unit" /etc/systemd/system/autowheel-workbench.service
 sudo systemctl daemon-reload
-sudo systemctl enable --now nav-car-workbench.service
+sudo systemctl enable --now autowheel-workbench.service
 
-entry="$HOME/.local/share/applications/nav-car-workbench.desktop"
+entry="$HOME/.local/share/applications/autowheel-workbench.desktop"
 browser="$(command -v firefox || command -v xdg-open)"
 url=http://127.0.0.1:8080/setup.html
 cat >"$entry" <<EOF

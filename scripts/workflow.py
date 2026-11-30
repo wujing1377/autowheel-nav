@@ -30,7 +30,7 @@ from std_msgs.msg import Bool, Int8, Int32, String
 from std_srvs.srv import SetBool, Trigger
 import yaml
 
-from nav_car_control.drive_feedforward import DriveFeedforward
+from autowheel_control.drive_feedforward import DriveFeedforward
 from geo_reference import GeoReference
 from h30_calibration import Calibration, H30Serial, planar_fit, stationary_stats, write_json
 from hardware_transport import hardware_settings, require_native_ports, serial_defaults, serial_inventory
@@ -65,8 +65,8 @@ class Workflow:
         self.hardware = hardware
         self.environment_lock = None
         self.links = links or {}
-        if not hardware and (os.environ.get('ROS_DOMAIN_ID') not in ('66', '67', '68') or not os.environ.get('GZ_PARTITION', '').startswith('nav-car-workflow')):
-            raise ValueError('workflow requires isolated ROS_DOMAIN_ID 66/67/68 and GZ_PARTITION nav-car-workflow*')
+        if not hardware and (os.environ.get('ROS_DOMAIN_ID') not in ('66', '67', '68') or not os.environ.get('GZ_PARTITION', '').startswith('autowheel-workflow')):
+            raise ValueError('workflow requires isolated ROS_DOMAIN_ID 66/67/68 and GZ_PARTITION autowheel-workflow*')
         rmw = os.environ.get('RMW_IMPLEMENTATION')
         transport = os.environ.get('FASTDDS_BUILTIN_TRANSPORTS')
         local_udp = (transport == 'UDPv4' and os.environ.get('ROS_AUTOMATIC_DISCOVERY_RANGE') == 'LOCALHOST'
@@ -189,7 +189,7 @@ class Workflow:
             self.node.create_subscription(Bool, '/vehicle/base_connected', self.on_base, 10),
             self.node.create_subscription(String, '/ndt/health', self.on_health, 10),
             self.node.create_subscription(String, '/ndt/map_state', self.on_map_state, 10),
-            self.node.create_subscription(Bool, '/nav_car/navigation_ready', self.on_navigation_ready, 10),
+            self.node.create_subscription(Bool, '/autowheel/navigation_ready', self.on_navigation_ready, 10),
             self.node.create_subscription(Int32, '/ndt/keyframes', self.on_keyframes, 10),
             self.node.create_subscription(String, '/vehicle/calibration_state', self.on_calibration, 10),
             self.node.create_subscription(DiagnosticArray, '/diagnostics', self.on_diagnostics, 20),
@@ -229,7 +229,7 @@ class Workflow:
         return ['ionice', '-c', '2', '-n', '7', *command] if shutil.which('ionice') else command
 
     def sim_gnss_antenna(self):
-        extrinsics = yaml.safe_load((self.root / 'src/nav_car_bringup/config/real_sensors.yaml').read_text())['extrinsics']
+        extrinsics = yaml.safe_load((self.root / 'src/autowheel_bringup/config/real_sensors.yaml').read_text())['extrinsics']
         x, y, _ = extrinsics['gnss_link']['xyz']
         return float(x), float(y)
 
@@ -946,7 +946,7 @@ class Workflow:
         gui = self.world_processes.get('gui')
         if gui and gui.process.poll() is None:
             return
-        config = Path(get_package_share_directory('nav_car_gazebo')) / 'config/gui.config'
+        config = Path(get_package_share_directory('autowheel_gazebo')) / 'config/gui.config'
         env = role_env({**os.environ, 'ROS_LOG_DIR': str(self.world_dir / 'ros')}, 'background')
         # Use WSLg default rendering environment (do not force d3d12 or software fallback).
         if Path('/mnt/wslg').is_dir():
@@ -954,7 +954,7 @@ class Workflow:
             env.pop('GALLIUM_DRIVER', None)
             env.pop('MESA_D3D12_DEFAULT_ADAPTER_NAME', None)
             env.setdefault('DISPLAY', ':0')
-        elif os.environ.get('NAV_CAR_DESKTOP_SERVICE') == '1':
+        elif os.environ.get('AUTOWHEEL_DESKTOP_SERVICE') == '1':
             desktop = subprocess.run(['systemctl', '--user', 'show-environment'],
                                      check=True, capture_output=True, text=True, timeout=3)
             for line in desktop.stdout.splitlines():
@@ -980,8 +980,8 @@ class Workflow:
             self.read_imu_firmware(config['sensor_ports']['imu'])
             return
         base_exists = bool(self.node.get_publishers_info_by_topic('/vehicle/base_connected'))
-        args = ['ros2', 'run', 'nav_car_control', 'real_base', '--ros-args']
-        profile = os.environ.get('NAV_CAR_REAL_BASE_CONFIG')
+        args = ['ros2', 'run', 'autowheel_control', 'real_base', '--ros-args']
+        profile = os.environ.get('AUTOWHEEL_REAL_BASE_CONFIG')
         if profile:
             args.extend(['--params-file', profile])
 
@@ -1009,7 +1009,7 @@ class Workflow:
         return [topic for key, topic in (('n10', '/lslidar_order'), ('n10_right', '/n10_right/lslidar_order')) if key in ports]
 
     def enable_c16(self, optional=False):
-        params = yaml.safe_load((self.root / 'src/nav_car_bringup/config/real_c16.yaml').read_text())['c16_driver']['ros__parameters']
+        params = yaml.safe_load((self.root / 'src/autowheel_bringup/config/real_c16.yaml').read_text())['c16_driver']['ros__parameters']
         device_ip, msop_port, difop_port = params['device_ip'], int(params['msop_port']), int(params['difop_port'])
         with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as msop:
             msop.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
@@ -1158,7 +1158,7 @@ class Workflow:
         self.start_sensor_nodes(environment, ports, c16_enabled=c16_enabled)
 
     def claim_environment(self):
-        if os.environ.get('NAV_CAR_DESKTOP_SERVICE') != '1':
+        if os.environ.get('AUTOWHEEL_DESKTOP_SERVICE') != '1':
             return
         lock = (self.root / 'log/workflow_dashboard/environment.lock').open('a')
         try:
@@ -1198,22 +1198,22 @@ class Workflow:
                 gz_headless = False
             elif has_native_dri:
                 environment.pop('LIBGL_ALWAYS_SOFTWARE', None)
-                gz_headless = os.environ.get('NAV_CAR_DESKTOP_SERVICE') == '1' or not gui
+                gz_headless = os.environ.get('AUTOWHEEL_DESKTOP_SERVICE') == '1' or not gui
             else:
                 environment.pop('GALLIUM_DRIVER', None)
                 environment['LIBGL_ALWAYS_SOFTWARE'] = '1'
                 environment['LP_NUM_THREADS'] = '4'
                 gz_headless = True
-            environment.update(NAV_CAR_KINEMATIC='0', NAV_CAR_URDF_OUTPUT=str(self.world_dir / 'robot.urdf'),
-                NAV_CAR_GZ_HEADLESS='1' if gz_headless else '0',
-                GZ_SIM_SYSTEM_PLUGIN_PATH=str(self.root / 'install/nav_car_gazebo/lib') + ':' +
+            environment.update(AUTOWHEEL_KINEMATIC='0', AUTOWHEEL_URDF_OUTPUT=str(self.world_dir / 'robot.urdf'),
+                AUTOWHEEL_GZ_HEADLESS='1' if gz_headless else '0',
+                GZ_SIM_SYSTEM_PLUGIN_PATH=str(self.root / 'install/autowheel_gazebo/lib') + ':' +
                                         environment.get('GZ_SIM_SYSTEM_PLUGIN_PATH', ''))
             origin = self.SCENARIOS[scenario]['spawn']
             sim_cal = next((p for p in (self.root / 'calibration/active_sim_drive.json', self.root / 'calibration/drive.json') if p.is_file()), None)
             sim_env = role_env(environment, 'compute')
             compute_cpus = role_affinity('compute')
             world_file = self.SCENARIOS[scenario].get('world', 'campus.sdf')
-            self.start_world_process(['ros2', 'launch', 'nav_car_gazebo', 'sim.launch.py',
+            self.start_world_process(['ros2', 'launch', 'autowheel_gazebo', 'sim.launch.py',
                                       'world:=' + world_file,
                                       'gazebo_gui:=false',
                                       *(['calibration:=' + str(sim_cal)] if sim_cal else []),
@@ -1355,7 +1355,7 @@ class Workflow:
         geo_alignment = None
         hw_ports = self.active_session_ports or (self.hardware_link or {}).get('sensor_ports', {})
         if self.hardware and 'gnss' in hw_ports and (hand_push or module in ('mapping', 'navigation')):
-            extrinsics = yaml.safe_load((self.root / 'src/nav_car_bringup/config/real_sensors.yaml').read_text())['extrinsics']
+            extrinsics = yaml.safe_load((self.root / 'src/autowheel_bringup/config/real_sensors.yaml').read_text())['extrinsics']
             geo_alignment = GeoReference(extrinsics, self.imu_north_reference())
         self.cache.clear()
         run = self.root / 'log/workflow_runs' / (datetime.now().strftime('%Y%m%d-%H%M%S-') + module + '-' + uuid.uuid4().hex[:6])
@@ -1394,13 +1394,13 @@ class Workflow:
         environment = dict(os.environ)
         environment['OMP_WAIT_POLICY'] = 'PASSIVE'
         environment['ROS_LOG_DIR'] = str(run / 'ros')
-        environment['NAV_CAR_KINEMATIC'] = '0'
-        environment['NAV_CAR_URDF_OUTPUT'] = str(run / 'nav_car.urdf')
-        environment['GZ_SIM_SYSTEM_PLUGIN_PATH'] = str(self.root / 'install/nav_car_gazebo/lib') + ':' + environment.get('GZ_SIM_SYSTEM_PLUGIN_PATH', '')
+        environment['AUTOWHEEL_KINEMATIC'] = '0'
+        environment['AUTOWHEEL_URDF_OUTPUT'] = str(run / 'autowheel.urdf')
+        environment['GZ_SIM_SYSTEM_PLUGIN_PATH'] = str(self.root / 'install/autowheel_gazebo/lib') + ':' + environment.get('GZ_SIM_SYSTEM_PLUGIN_PATH', '')
         topics = ['/clock', '/imu/data', '/gnss/fix', '/lidar_16/filtered_points',
                   '/lidar_16/obstacle_points', '/lidar_16/ground_points', '/scan_left', '/scan_right',
                   '/scan_nav', '/ndt/pose_with_covariance', '/ndt/health', '/ndt/keyframes', '/ndt/map_state',
-                  '/ndt/map_save_status', '/ndt/initial_alignment', '/nav_car/navigation_ready', '/ekf/pose_with_covariance', '/ekf/odom', '/ekf/twist_with_covariance',
+                  '/ndt/map_save_status', '/ndt/initial_alignment', '/autowheel/navigation_ready', '/ekf/pose_with_covariance', '/ekf/odom', '/ekf/twist_with_covariance',
                   '/odom', '/open_loop/twist', '/diagnostics', '/tf', '/tf_static', '/pwm', '/cmd_vel',
                   '/cmd_vel_nav', '/joy/cmd_vel', '/joy/raw_wheels', '/joy/calibration_state',
                   '/duty/left', '/duty/right', '/brake/left', '/brake/right', '/hand_push',
@@ -1436,7 +1436,7 @@ class Workflow:
         launch_settings = []
         use_nav = module != 'calibration' and not hand_push
         if use_nav:
-            template = Path(get_package_share_directory('nav_car_bringup')) / 'config/nav2_params.yaml'
+            template = Path(get_package_share_directory('autowheel_bringup')) / 'config/nav2_params.yaml'
             nav_params = yaml.safe_load(template.read_text())
             nav_params['controller_server']['ros__parameters']['FollowPath']['vx_max'] = settings['nav_speed_mps']
             local = nav_params['local_costmap']['local_costmap']['ros__parameters']
@@ -1484,7 +1484,7 @@ class Workflow:
         launch_settings.append('ekf_gnss:=false')
         if hand_push:
             launch_settings.append('ekf_open_loop:=false')
-        self.start_process(['ros2', 'launch', 'nav_car_bringup', 'bringup.launch.py',
+        self.start_process(['ros2', 'launch', 'autowheel_bringup', 'bringup.launch.py',
             'mode:=' + ('localization' if module == 'navigation' else module),
             'use_nav:=' + str(use_nav).lower(), 'use_rviz:=false', 'start_sim:=false',
             'use_sim_time:=' + ros_clock,
@@ -1502,7 +1502,7 @@ class Workflow:
             self.wait(lambda: self.ndt_health == 'healthy' and self.fresh(self.pose_received, 3.0),
                       60.0, 'local map seed')
         if use_nav:
-            self.start_process(['ros2', 'run', 'nav_car_control', 'web_navigation', '--ros-args',
+            self.start_process(['ros2', 'run', 'autowheel_control', 'web_navigation', '--ros-args',
                 '-p', 'use_sim_time:=' + ros_clock, '-p', 'require_navigation_ready:=true',
                 '-p', 'require_known_goal:=' + str(module == 'mapping').lower()],
                 'navigation', bag_env, cpu_affinity=bg_cpus)
@@ -1516,13 +1516,13 @@ class Workflow:
                     raise RuntimeError('请先在底盘参数文件中配置实测轮距 track_m')
                 simulated_arg = 'false'
             else:
-                dims = json.loads((self.root / 'src/nav_car_description/models/wheelchair/dimensions.json').read_text())
+                dims = json.loads((self.root / 'src/autowheel_description/models/wheelchair/dimensions.json').read_text())
                 track = float(dims['rear_track']) / 1000.0
                 simulated_arg = 'true'
             output = str(run / 'manual_drive.json')
             with self.lock:
                 self.drive_calibration['output'] = output
-            self.start_process(['ros2', 'run', 'nav_car_control', 'drive_calibrator', '--ros-args',
+            self.start_process(['ros2', 'run', 'autowheel_control', 'drive_calibrator', '--ros-args',
                 '-p', f'use_sim_time:={ros_clock}', '-p', 'exit_on_done:=false',
                 '-p', f'simulated:={simulated_arg}', '-p', 'workbench_phase:=manual',
                 '-p', f'wheel_track:={track}', '-p', f'output_path:={output}'],
@@ -1910,7 +1910,7 @@ class Workflow:
             fix = self.fix[0] if self.fix_position() else None
         declination = None
         if calibration.north and fix is not None:
-            extrinsics = yaml.safe_load((self.root / 'src/nav_car_bringup/config/real_sensors.yaml').read_text())['extrinsics']
+            extrinsics = yaml.safe_load((self.root / 'src/autowheel_bringup/config/real_sensors.yaml').read_text())['extrinsics']
             declination = GeoReference(extrinsics).declination(fix)
         self.emit('h30_driver_paused')
         self.world_processes['h30'].stop(grace=5.)

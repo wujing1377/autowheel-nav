@@ -1,0 +1,356 @@
+Panels:
+  - Class: rviz_common/Displays
+    Name: Displays
+Visualization Manager:
+  Class: ""
+  Displays:
+    - Class: rviz_default_plugins/Grid
+      Enabled: true
+      Name: Grid
+      Cell Size: 1
+      Reference Frame: <Fixed Frame>
+      Color: 80; 84; 92
+    - Class: rviz_common/Group
+      Name: Map
+      Enabled: true
+      Displays:
+        - Class: rviz_default_plugins/Map
+          Enabled: true
+          Name: Occupancy
+          Alpha: 0.35
+          Draw Behind: true
+          Color Scheme: map
+          Topic:
+            Value: /map
+            Depth: 1
+            Durability Policy: Transient Local
+            Reliability Policy: Reliable
+            History Policy: Keep Last
+          Update Topic:
+            Value: /map_updates
+            Depth: 5
+            Durability Policy: Volatile
+            Reliability Policy: Reliable
+            History Policy: Keep Last
+          Use Timestamp: false
+        - Class: rviz_default_plugins/PointCloud2
+          Enabled: true
+          Name: NdtMap
+          Topic:
+            Value: /ndt_map
+            Depth: 1
+            Durability Policy: Transient Local
+            Reliability Policy: Reliable
+            History Policy: Keep Last
+          Style: Flat Squares
+          Size (m): 0.03
+          Alpha: 0.12
+          Color Transformer: FlatColor
+          Color: 176; 184; 190
+          Position Transformer: XYZ
+          Use Fixed Frame: true
+          Decay Time: 0
+        - Class: rviz_default_plugins/PointCloud2
+          Enabled: false
+          Name: LiveLidar
+          Topic:
+            Value: /lidar_16/points
+            Depth: 5
+            Durability Policy: Volatile
+            Reliability Policy: Best Effort
+            History Policy: Keep Last
+          Style: Points
+          Size (m): 0.025
+          Color Transformer: FlatColor
+          Color: 255; 255; 255
+          Position Transformer: XYZ
+          Use Fixed Frame: true
+          Decay Time: 0
+    - Class: rviz_common/Group
+      Name: Global Planner
+      Enabled: true
+      Displays:
+        - Class: rviz_default_plugins/Map
+          Enabled: false
+          Name: Global Costmap
+          Alpha: 0.6
+          Draw Behind: false
+          Color Scheme: costmap
+          Topic:
+            Value: /global_costmap/costmap
+            Depth: 1
+            Durability Policy: Transient Local
+            Reliability Policy: Reliable
+            History Policy: Keep Last
+          Update Topic:
+            Value: /global_costmap/costmap_updates
+            Depth: 5
+            Durability Policy: Volatile
+            Reliability Policy: Reliable
+            History Policy: Keep Last
+          Use Timestamp: false
+        - Class: rviz_default_plugins/Path
+          Enabled: true
+          Name: Global Plan
+          Topic:
+            Value: /plan
+            Depth: 5
+            Reliability Policy: Reliable
+          Color: 64; 180; 220
+          Line Style: Billboards
+          Line Width: 0.025
+          Pose Style: None
+    - Class: rviz_common/Group
+      Name: Controller
+      Enabled: true
+      Displays:
+        - Class: rviz_default_plugins/Map
+          Enabled: true
+          Name: Local Costmap
+          Alpha: 0.75
+          Color Scheme: costmap
+          Topic:
+            Value: /local_costmap/costmap
+            Depth: 1
+            Durability Policy: Transient Local
+            Reliability Policy: Reliable
+            History Policy: Keep Last
+          Update Topic:
+            Value: /local_costmap/costmap_updates
+            Depth: 5
+            Durability Policy: Volatile
+            Reliability Policy: Reliable
+            History Policy: Keep Last
+          Use Timestamp: false
+        - Class: rviz_default_plugins/Path
+          Enabled: true
+          Name: Local Plan
+          Topic:
+            Value: /local_plan
+            Depth: 5
+            Reliability Policy: Reliable
+          Color: 230; 170; 60
+          Line Style: Billboards
+          Line Width: 0.02
+          Pose Style: None
+        - Class: rviz_default_plugins/Polygon
+          Enabled: true
+          Name: Footprint
+          Topic:
+            Value: /local_costmap/published_footprint
+            Depth: 5
+            Reliability Policy: Reliable
+          Color: 64; 200; 255
+          Alpha: 0.8
+        - Class: rviz_default_plugins/Pose
+          Enabled: true
+          Name: Goal
+          Topic:
+            Value: /goal_pose
+            Depth: 1
+            Reliability Policy: Reliable
+          Shape: Arrow
+          Color: 255; 90; 80
+          Alpha: 1
+          Shaft Length: 0.8
+          Shaft Radius: 0.08
+          Head Length: 0.25
+          Head Radius: 0.15
+    - Class: rviz_common/Group
+      Name: Localization
+      Enabled: true
+      Displays:
+        - Class: rviz_default_plugins/PoseWithCovariance
+          Enabled: true
+          Name: NDT Pose
+          Topic:
+            Value: /ndt/pose_with_covariance
+            Depth: 5
+            Reliability Policy: Reliable
+          Shape: Arrow
+          Color: 60; 220; 180
+          Alpha: 0.95
+          Shaft Length: 0.7
+          Shaft Radius: 0.06
+          Head Length: 0.22
+          Head Radius: 0.14
+          Covariance:
+            Position:
+              Value: true
+              Alpha: 0.18
+              Color: 60; 220; 180
+              Scale: 1
+            Orientation:
+              Value: false
+        - Class: rviz_default_plugins/PointCloud2
+          Enabled: true
+          Name: NDT Aligned Scan
+          Topic:
+            Value: /ndt/points_aligned
+            Depth: 2
+            Durability Policy: Volatile
+            Reliability Policy: Best Effort
+          Style: Points
+          Size (m): 0.035
+          Alpha: 0.8
+          Color Transformer: FlatColor
+          Color: 60; 240; 180
+          Position Transformer: XYZ
+          Use Fixed Frame: true
+          Decay Time: 0
+    - Class: rviz_common/Group
+      Name: NDT Debug
+      Enabled: true
+      Displays:
+        - Class: rviz_default_plugins/MarkerArray
+          Enabled: true
+          Name: Pose Corrections
+          Topic:
+            Value: /ndt/debug_markers
+            Depth: 2
+            Reliability Policy: Reliable
+        - Class: rviz_default_plugins/MarkerArray
+          Enabled: true
+          Name: Initial Candidates
+          Topic:
+            Value: /ndt/monte_carlo_initial_pose_marker
+            Depth: 2
+            Reliability Policy: Reliable
+        - Class: rviz_default_plugins/Marker
+          Enabled: true
+          Name: Keyframes
+          Topic:
+            Value: /ndt/keyframes_marker
+            Depth: 1
+            Reliability Policy: Reliable
+        - Class: rviz_default_plugins/Marker
+          Enabled: true
+          Name: Quality Trajectory
+          Topic:
+            Value: /ndt/quality_trajectory
+            Depth: 1
+            Reliability Policy: Reliable
+        - Class: rviz_default_plugins/PointCloud2
+          Enabled: true
+          Name: Filtered Input
+          Topic:
+            Value: /lidar_16/filtered_points
+            Depth: 2
+            Durability Policy: Volatile
+            Reliability Policy: Best Effort
+          Style: Points
+          Size (m): 0.03
+          Alpha: 0.65
+          Color Transformer: FlatColor
+          Color: 60; 200; 255
+          Position Transformer: XYZ
+          Use Fixed Frame: true
+          Decay Time: 0
+    - Class: rviz_default_plugins/RobotModel
+      Enabled: true
+      Name: Robot
+      Description File: /tmp/autowheel.urdf
+      Description Source: File
+    - Class: rviz_default_plugins/TF
+      Enabled: false
+      Name: TF
+      Show Arrows: false
+      Show Axes: true
+      Show Names: false
+      Marker Scale: 0.35
+    - Class: rviz_default_plugins/LaserScan
+      Enabled: true
+      Name: ScanLeft
+      Topic:
+        Value: /scan_left
+        Depth: 5
+        Reliability Policy: Best Effort
+      Color: 255; 160; 40
+      Size (m): 0.04
+    - Class: rviz_default_plugins/LaserScan
+      Enabled: true
+      Name: ScanRight
+      Topic:
+        Value: /scan_right
+        Depth: 5
+        Reliability Policy: Best Effort
+      Color: 255; 80; 80
+      Size (m): 0.04
+    - Class: rviz_default_plugins/LaserScan
+      Enabled: true
+      Name: ScanNav
+      Topic:
+        Value: /scan_nav
+        Depth: 5
+        Reliability Policy: Best Effort
+      Color: 80; 200; 255
+      Size (m): 0.03
+    - Class: rviz_default_plugins/Path
+      Enabled: true
+      Name: Trajectory
+      Topic:
+        Value: /ndt/trajectory
+        Depth: 1
+        Reliability Policy: Reliable
+      Color: 160; 110; 220
+      Line Style: Billboards
+      Line Width: 0.018
+      Pose Style: None
+    - Class: rviz_default_plugins/Marker
+      Enabled: false
+      Name: NDT Status
+      Topic:
+        Value: /ndt/status
+        Depth: 1
+        Reliability Policy: Reliable
+    - Class: rviz_default_plugins/Marker
+      Enabled: false
+      Name: Control Status
+      Topic:
+        Value: /vehicle/control_status
+        Depth: 1
+        Reliability Policy: Reliable
+    - Class: rviz_default_plugins/Marker
+      Enabled: false
+      Name: Calibration Status
+      Topic:
+        Value: /vehicle/calibration_status
+        Depth: 1
+        Reliability Policy: Reliable
+  Global Options:
+    Background Color: 18; 20; 24
+    Fixed Frame: map
+    Frame Rate: 30
+  Tools:
+    - Class: rviz_default_plugins/MoveCamera
+    - Class: rviz_default_plugins/Select
+    - Class: rviz_default_plugins/Measure
+      Line color: 255; 255; 0
+    - Class: rviz_default_plugins/SetInitialPose
+      Topic:
+        Value: /initialpose
+    - Class: nav2_rviz_plugins/GoalTool
+    - Class: rviz_default_plugins/PublishPoint
+      Topic:
+        Value: /clicked_point
+  Transformation:
+    Current:
+      Class: rviz_default_plugins/TF
+  Value: true
+  Views:
+    Current:
+      Class: rviz_default_plugins/TopDownOrtho
+      Scale: 50
+      Target Frame: <Fixed Frame>
+      X: 0
+      Y: 0
+      Name: Current View
+Window Geometry:
+  Hide Left Dock: false
+  Hide Right Dock: false
+  Nav Car:
+    collapsed: false
+  Displays:
+    collapsed: false
+  Height: 1000
+  Width: 1600

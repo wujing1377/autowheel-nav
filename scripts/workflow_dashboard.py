@@ -82,7 +82,7 @@ def main():
     output.mkdir(parents=True, exist_ok=False)
     environment = role_env(os.environ, 'background')
     environment['ROS_LOG_DIR'] = str(output / 'ros')
-    environment['NAV_CAR_OWNER_PID'] = str(os.getpid())
+    environment['AUTOWHEEL_OWNER_PID'] = str(os.getpid())
     bg_cpus = role_affinity('background')
     components = []
     stopping = False

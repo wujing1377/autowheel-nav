@@ -1,6 +1,6 @@
 # 第三方组件与资产授权清单（Third-Party Licenses & Asset Provenance）
 
-本仓库第一方代码与自研资产默认采用 **Apache License 2.0**（见根目录 [LICENSE](LICENSE) 与 [NOTICE](NOTICE)）。所有第一方 ROS 2 功能包（`src/nav_car_*`）均在各自的 `package.xml` 中统一声明 `Apache-2.0`。
+本仓库第一方代码与自研资产默认采用 **Apache License 2.0**（见根目录 [LICENSE](LICENSE) 与 [NOTICE](NOTICE)）。所有第一方 ROS 2 功能包（`src/autowheel_*`）均在各自的 `package.xml` 中统一声明 `Apache-2.0`。
 
 下文列出仓库中全部第三方代码、厂商驱动、前端库及三维/场景资产的授权与合规边界。
 
@@ -10,8 +10,8 @@
 
 | 组件路径 | 上游来源 | 许可证 | 版权声明 | 本地修改与隔离说明 |
 | --- | --- | --- | --- | --- |
-| `src/third_party/autoware_core` | Autoware Core 1.10.1 (`autoware_kalman_filter`, `autoware_ekf_localizer`, `autoware_localization_util`, `autoware_ndt_scan_matcher`) | **Apache-2.0**（内嵌 `ndt_omp` 为 **BSD-2-Clause**） | Autoware Foundation / TIER IV, Inc.；`ndt_omp` 版权归 `k.koide (2019)` | 保留原始 `LICENSE`；通过 `COLCON_IGNORE` 隔离并按源文件由 `nav_car_localization` / `nav_car_ndt` 显式编入 |
-| `src/nav_car_perception/include/nav_car_perception/autoware_ground_filter.hpp` | 改编自 Autoware Core 1.10.1 `autoware_ground_filter` (CZM) | **Apache-2.0** | Autoware Foundation / TIER IV, Inc. | 适配为独立 PCL `PointXYZ` 头文件，文件头保留改编与 Apache-2.0 声明 |
+| `src/third_party/autoware_core` | Autoware Core 1.10.1 (`autoware_kalman_filter`, `autoware_ekf_localizer`, `autoware_localization_util`, `autoware_ndt_scan_matcher`) | **Apache-2.0**（内嵌 `ndt_omp` 为 **BSD-2-Clause**） | Autoware Foundation / TIER IV, Inc.；`ndt_omp` 版权归 `k.koide (2019)` | 保留原始 `LICENSE`；通过 `COLCON_IGNORE` 隔离并按源文件由 `autowheel_localization` / `autowheel_ndt` 显式编入 |
+| `src/autowheel_perception/include/autowheel_perception/autoware_ground_filter.hpp` | 改编自 Autoware Core 1.10.1 `autoware_ground_filter` (CZM) | **Apache-2.0** | Autoware Foundation / TIER IV, Inc. | 适配为独立 PCL `PointXYZ` 头文件，文件头保留改编与 Apache-2.0 声明 |
 | `src/third_party/ndt_omp` | `koide3/ndt_omp` | **BSD-2-Clause** | Copyright (c) 2019, k.koide | 保留原始 `LICENSE`；已剔除未使用的示例点云与截图（`data/`） |
 
 ---
@@ -44,8 +44,8 @@
 
 | 资产路径 | 来源 | 许可证 | 说明 |
 | --- | --- | --- | --- |
-| `src/nav_car_description/models/wheelchair/`（含 `wheelchair.glb`、`meshes/*.obj`、`sensors/lidar-brackets-flipped.step`、`generate_model.py`） | 本项目自有实车扫描重建 + 自研支架 CAD 与程序化建模脚本 | **Apache-2.0** | 详见 [src/nav_car_description/models/wheelchair/README.md](src/nav_car_description/models/wheelchair/README.md) |
-| `src/nav_car_gazebo/worlds/`（`campus.sdf`、`terrace_courtyard.sdf`、贴图与网格） | 本项目程序化生成脚本 `generate_terrace_courtyard.py` 与自有场景建模 | **Apache-2.0** | 无外部第三方贴图或模型依赖 |
+| `src/autowheel_description/models/wheelchair/`（含 `wheelchair.glb`、`meshes/*.obj`、`sensors/lidar-brackets-flipped.step`、`generate_model.py`） | 本项目自有实车扫描重建 + 自研支架 CAD 与程序化建模脚本 | **Apache-2.0** | 详见 [src/autowheel_description/models/wheelchair/README.md](src/autowheel_description/models/wheelchair/README.md) |
+| `src/autowheel_gazebo/worlds/`（`campus.sdf`、`terrace_courtyard.sdf`、贴图与网格） | 本项目程序化生成脚本 `generate_terrace_courtyard.py` 与自有场景建模 | **Apache-2.0** | 无外部第三方贴图或模型依赖 |
 | `firmware/base_controller/` | 本项目原创 ESP-IDF 固件 | **Apache-2.0** | 依赖外部安装的 ESP-IDF（Apache-2.0） |
 
 ---

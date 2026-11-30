@@ -23,7 +23,7 @@ source "$ROOT/scripts/real_sensors_env.sh"
 name="${model}_driver"
 if [[ "$side" == right ]]; then name=n10_right_driver; fi
 command=("$STATE/install/lslidar_driver/lib/lslidar_driver/lslidar_driver_node"
-  --ros-args -r "__node:=$name" --params-file "$ROOT/src/nav_car_bringup/config/real_${model}.yaml")
+  --ros-args -r "__node:=$name" --params-file "$ROOT/src/autowheel_bringup/config/real_${model}.yaml")
 if [[ "$model" == c16 ]]; then exec "${command[@]}"; fi
 if [[ -n "$device" ]]; then
   if [[ "$side" == right ]]; then command+=(-r lslidar_order:=/n10_right/lslidar_order); fi

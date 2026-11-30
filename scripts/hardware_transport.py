@@ -10,7 +10,7 @@ BASE_TCP_PORT = 17006
 
 
 def serial_defaults():
-    config = os.environ.get('NAV_CAR_HARDWARE_PROFILE')
+    config = os.environ.get('AUTOWHEEL_HARDWARE_PROFILE')
     return json.loads(Path(config).read_text()) if config else {}
 
 

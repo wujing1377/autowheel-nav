@@ -15,7 +15,7 @@ from tf2_ros import Buffer, TransformException, TransformListener
 class LidarSelfFilter(Node):
     def __init__(self):
         super().__init__('lidar_self_filter')
-        config = Path(__file__).resolve().parents[1] / 'src/nav_car_bringup/config/real_sensors.yaml'
+        config = Path(__file__).resolve().parents[1] / 'src/autowheel_bringup/config/real_sensors.yaml'
         config_data = yaml.safe_load(config.read_text())
         bounds = config_data['lidar_self_crop']
         self.min_ranges = {key: float(val) for key, val in config_data.get('sensor_min_range', {}).items()}

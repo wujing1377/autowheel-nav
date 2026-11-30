@@ -46,7 +46,7 @@ class SimulationReference:
                 stamp = message['header']['stamp']
                 seconds = float(stamp.get('sec', 0)) + float(stamp.get('nsec', 0)) * 1e-9
                 for pose in message['pose']:
-                    if pose['name'] != 'nav_car':
+                    if pose['name'] != 'autowheel':
                         continue
                     q = pose['orientation']
                     position = pose['position']

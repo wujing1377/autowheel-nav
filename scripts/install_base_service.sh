@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 set -euo pipefail
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
-profile="$(realpath "${1:-$ROOT/src/nav_car_bringup/config/cv15s_hardware.json}")"
+profile="$(realpath "${1:-$ROOT/src/autowheel_bringup/config/cv15s_hardware.json}")"
 [[ -r "$ROOT/install/setup.bash" ]] || { printf 'Build the ROS workspace before installing the service.\n' >&2; exit 1; }
 account="$(id -un)"
 [[ "$account" != root ]]
@@ -17,8 +17,8 @@ StartLimitIntervalSec=0
 Type=simple
 User=$account
 WorkingDirectory=$ROOT
-Environment="NAV_CAR_HARDWARE_PROFILE=$profile"
-Environment=NAV_CAR_DESKTOP_SERVICE=1
+Environment="AUTOWHEEL_HARDWARE_PROFILE=$profile"
+Environment=AUTOWHEEL_DESKTOP_SERVICE=1
 Environment=OMP_WAIT_POLICY=PASSIVE
 Environment=OMP_NUM_THREADS=1
 Environment=OPENBLAS_NUM_THREADS=1
@@ -35,6 +35,6 @@ TimeoutStopSec=15
 [Install]
 WantedBy=multi-user.target
 EOF
-sudo install -m 0644 "$unit" /etc/systemd/system/nav-car-base.service
+sudo install -m 0644 "$unit" /etc/systemd/system/autowheel-base.service
 sudo systemctl daemon-reload
-sudo systemctl enable --now nav-car-base.service
+sudo systemctl enable --now autowheel-base.service

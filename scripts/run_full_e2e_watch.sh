@@ -7,12 +7,12 @@ source "$ROOT/install/setup.bash"
 set -u
 
 export ROS_DOMAIN_ID="${ROS_DOMAIN_ID:-67}"
-export GZ_PARTITION="${GZ_PARTITION:-nav-car-workflow-e2e}"
+export GZ_PARTITION="${GZ_PARTITION:-autowheel-workflow-e2e}"
 export GZ_IP="${GZ_IP:-127.0.0.1}"
 export RMW_IMPLEMENTATION=rmw_cyclonedds_cpp
 export ROS_AUTOMATIC_DISCOVERY_RANGE=LOCALHOST
 unset ROS_LOCALHOST_ONLY ROS_STATIC_PEERS FASTDDS_BUILTIN_TRANSPORTS FASTDDS_DEFAULT_PROFILES_FILE FASTRTPS_DEFAULT_PROFILES_FILE CYCLONEDDS_URI
-export CYCLONEDDS_URI="file://$ROOT/src/nav_car_bringup/config/cyclonedds_local.xml"
+export CYCLONEDDS_URI="file://$ROOT/src/autowheel_bringup/config/cyclonedds_local.xml"
 export PYTHONDONTWRITEBYTECODE=1
 export OMP_WAIT_POLICY=PASSIVE
 ulimit -c 0

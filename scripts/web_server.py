@@ -429,7 +429,7 @@ class DashboardHandler(http.server.SimpleHTTPRequestHandler):
             self.send_json({'status': 'ok'})
             return
         if path == '/assets/wheelchair.glb':
-            glb = Path(__file__).resolve().parents[1] / 'src/nav_car_description/models/wheelchair/wheelchair.glb'
+            glb = Path(__file__).resolve().parents[1] / 'src/autowheel_description/models/wheelchair/wheelchair.glb'
             if not glb.is_file():
                 self.send_response(404)
                 self.end_headers()
@@ -513,7 +513,7 @@ class KinematicSimWorkflow:
         self.node.create_subscription(
             Odometry, '/ekf/odom', self._on_odom, 10, callback_group=map_cache.stream_group)
         self.node.create_subscription(
-            Bool, '/nav_car/navigation_ready', self._on_ready, ready_qos,
+            Bool, '/autowheel/navigation_ready', self._on_ready, ready_qos,
             callback_group=map_cache.map_group)
 
     def _on_odom(self, msg):

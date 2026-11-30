@@ -39,7 +39,7 @@ def live_group_pids(group):
 
 
 def reclaim_orphan_owner_processes():
-    """Terminate leftover processes tagged with a dead NAV_CAR_OWNER_PID."""
+    """Terminate leftover processes tagged with a dead AUTOWHEEL_OWNER_PID."""
     my_uid = os.getuid()
     orphan_groups = set()
     for env_path in Path('/proc').glob('[0-9]*/environ'):
@@ -48,7 +48,7 @@ def reclaim_orphan_owner_processes():
                 continue
             pid = int(env_path.parent.name)
             for item in env_path.read_bytes().split(b'\x00'):
-                if item.startswith(b'NAV_CAR_OWNER_PID='):
+                if item.startswith(b'AUTOWHEEL_OWNER_PID='):
                     owner = int(item.split(b'=', 1)[1])
                     if not Path(f'/proc/{owner}').exists():
                         pgid = os.getpgid(pid)

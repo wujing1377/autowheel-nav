@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 set -euo pipefail
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
-exec 9>/tmp/nav-car-real-sensors.lock
+exec 9>/tmp/autowheel-real-sensors.lock
 if ! flock -n 9; then
   printf 'Real sensor pipeline is already running.\n' >&2
   exit 1

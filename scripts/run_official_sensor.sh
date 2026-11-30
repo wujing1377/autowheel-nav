@@ -30,7 +30,7 @@ else
   remaps=(-r fix:=/gnss/fix/vendor -r vel:=/gnss/velocity -r heading:=/gnss/heading -r time_reference:=/gnss/time_reference)
 fi
 command=("$STATE/install/$package/lib/$package/$executable" --ros-args -r "__node:=${model}_driver"
-  --params-file "$ROOT/src/nav_car_bringup/config/real_${model}.yaml" "${remaps[@]}")
+  --params-file "$ROOT/src/autowheel_bringup/config/real_${model}.yaml" "${remaps[@]}")
 if [[ -n "${2:-}" ]]; then exec "${command[@]}" -p "$serial_parameter:=$2"; fi
 command -v socat >/dev/null || { printf 'socat is required for serial forwarding.\n' >&2; exit 1; }
 PORT="$STATE/serial"

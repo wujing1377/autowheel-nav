@@ -18,7 +18,7 @@ def ros_params(values):
 
 def main():
     root = Path(__file__).resolve().parents[1]
-    profile_path = os.environ['NAV_CAR_HARDWARE_PROFILE']
+    profile_path = os.environ['AUTOWHEEL_HARDWARE_PROFILE']
     profile = json.loads(Path(profile_path).read_text())
     active_curve = root / 'calibration/active_real_drive.json'
     default_curve = root / 'calibration/real_drive.json'
@@ -50,10 +50,10 @@ def main():
         signal.signal(signal.SIGHUP, stop)
 
     components = [
-        ('real_base', ProcessGroup(['ros2', 'run', 'nav_car_control', 'real_base', *ros_params(base_params)],
+        ('real_base', ProcessGroup(['ros2', 'run', 'autowheel_control', 'real_base', *ros_params(base_params)],
                                    root, log_dir / 'real_base.log', environment, pdeathsig=True,
                                    cpu_affinity=rt_cpus)),
-        ('xbox_gamepad', ProcessGroup(['ros2', 'run', 'nav_car_control', 'xbox_gamepad', *ros_params(gamepad_params)],
+        ('xbox_gamepad', ProcessGroup(['ros2', 'run', 'autowheel_control', 'xbox_gamepad', *ros_params(gamepad_params)],
                                       root, log_dir / 'xbox_gamepad.log', environment, pdeathsig=True,
                                       cpu_affinity=rt_cpus)),
     ]
