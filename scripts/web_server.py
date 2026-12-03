@@ -492,8 +492,9 @@ class KinematicSimWorkflow:
 
     hardware = False
 
-    def __init__(self, map_cache, bridge_port=9091, map_label='kinematic_sim'):
+    def __init__(self, map_cache, bridge_port=9091, map_label='kinematic_sim', web_port=8080):
         self.node = map_cache.node
+        self.web_port = int(web_port)
         self.bridge_port = int(bridge_port)
         self.map_label = map_label or 'kinematic_sim'
         self.lock = threading.Lock()
@@ -540,12 +541,21 @@ class KinematicSimWorkflow:
         return '/navigation.html'
 
     def snapshot(self):
+        now = time.monotonic()
         with self.lock:
-            fresh = self.pose is not None and (time.monotonic() - self.pose_ts) < 2.0
+            age_ms = round(max(0.0, (now - self.pose_ts) * 1000.0), 1) if self.pose is not None else None
+            fresh = self.pose is not None and (now - self.pose_ts) < 2.0
             pose = list(self.pose) if self.pose else None
             ready = self.navigation_ready
             speed = self.nav_speed_mps
             z, roll_deg, pitch_deg, vx, wz = self.z, self.roll_deg, self.pitch_deg, self.vx, self.wz
+        sensor_links = {
+            'c16': fresh,
+            'n10': fresh,
+            'n10_right': fresh,
+            'imu': fresh,
+            'gnss': False,
+        }
         return {
             'enabled': True,
             'hardware': False,
@@ -554,23 +564,68 @@ class KinematicSimWorkflow:
             'status': 'running',
             'busy': False,
             'error': '',
+            'session': self.map_label,
+            'session_open': True,
+            'action': '',
             'saved': False,
             'saved_map': self.map_label,
             'artifact': self.map_label,
             'rosbridge_port': self.bridge_port,
             'ndt_health': 'healthy',
+            'keyframes': None,
             'navigation_ready': ready,
+            'sensors_fresh': fresh,
             'pose': pose,
             'fused_pose': pose,
             'pose_fresh': fresh,
             'active_sensors': ['c16', 'n10', 'n10_right', 'imu'],
-            'environment': {'status': 'running', 'joy_state': 'autonomous'},
+            'environment': {
+                'kind': 'simulation',
+                'status': 'running',
+                'id': 'kinematic_sim',
+                'scenarios': [],
+                'links': {'simulation': [self.web_port, self.bridge_port]},
+                'gui_open': False,
+                'base_connected': True,
+                'base_state': 'DRIVE',
+                'joy_state': 'released',
+                'sensors_fresh': fresh,
+                'ready': True,
+                'sensor_links': sensor_links,
+                'imu_calibration_ready': False,
+            },
             'settings': {
                 'nav_speed_mps': speed,
                 'stop_front_m': 1.06,
                 'inflation_radius': 0.85,
             },
             'telemetry': {
+                'ndt': {
+                    'health': 'healthy',
+                    'map_state': 'ready',
+                    'execution_ms': 4.0,
+                    'latency_ms': 6.0,
+                    'pose_age_ms': age_ms,
+                    'scan_hz': 10.0,
+                    'iterations': 1,
+                    'converged': True,
+                    'rejects': 0,
+                    'history': [],
+                },
+                'ekf': {'ndt_accepted': 1, 'ndt_rejected': 0},
+                'sensors': {
+                    'c16': {'online': fresh, 'hz': 10.0 if fresh else None, 'age_s': 0.0 if fresh else None},
+                    'n10': {'online': fresh, 'hz': 10.0 if fresh else None, 'age_s': 0.0 if fresh else None},
+                    'n10_right': {'online': fresh, 'hz': 10.0 if fresh else None, 'age_s': 0.0 if fresh else None},
+                    'imu': {'online': fresh, 'hz': 50.0 if fresh else None, 'age_s': 0.0 if fresh else None},
+                    'gnss': {'online': False, 'hz': None, 'age_s': None},
+                },
+                'base': {
+                    'connected': True,
+                    'state': 'DRIVE',
+                    'stop_latched': False,
+                    'trim': {},
+                },
                 'z_m': round(z, 3),
                 'roll_deg': round(roll_deg, 2),
                 'pitch_deg': round(pitch_deg, 2),
@@ -630,7 +685,7 @@ def main():
         DashboardHandler.workflow = Workflow(cache, hardware=args.hardware, links=links)
     elif args.kinematic_sim:
         DashboardHandler.workflow = KinematicSimWorkflow(
-            cache, bridge_port=args.bridge_port, map_label=args.map_label)
+            cache, bridge_port=args.bridge_port, map_label=args.map_label, web_port=args.port)
     import signal
     shutting_down = False
     def stop_server(signum, frame):

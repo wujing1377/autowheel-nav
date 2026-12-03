@@ -1717,9 +1717,12 @@ class Workflow:
 
     @staticmethod
     def polygon_stop_points(front_m):
-        # Chamfered forward stop envelope outside sensor self-crop box (x in [-0.45, 0.92], y in [-0.42, 0.42]).
-        bevel_x = max(0.84, front_m - 0.16)
-        return f'[[{front_m:.2f}, 0.34], [{front_m:.2f}, -0.34], [{bevel_x:.2f}, -0.50], [-0.45, -0.50], [-0.45, 0.50], [{bevel_x:.2f}, 0.50]]'
+        # Tight last-resort forward stop envelope outside sensor self-crop box (x in [-0.45, 0.92], y in [-0.42, 0.42]).
+        bevel_x = max(0.84, front_m - 0.14)
+        return (
+            f'[[{front_m:.2f}, 0.28], [{front_m:.2f}, -0.28], [{bevel_x:.2f}, -0.44], '
+            f'[-0.32, -0.44], [-0.42, -0.26], [-0.42, 0.26], [-0.32, 0.44], [{bevel_x:.2f}, 0.44]]'
+        )
 
     @staticmethod
     def polygon_slowdown_points(front_m):
@@ -1731,7 +1734,7 @@ class Workflow:
         cur = current or {}
         defaults = {
             'nav_speed_mps': float(cur.get('nav_speed_mps', default_speed)),
-            'stop_front_m': float(cur.get('stop_front_m', 1.06)),
+            'stop_front_m': float(cur.get('stop_front_m', 0.98)),
             'inflation_radius': float(cur.get('inflation_radius', 0.85)),
             'min_obstacle_height': float(cur.get('min_obstacle_height', 0.08)),
         }

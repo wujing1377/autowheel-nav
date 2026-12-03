@@ -9,6 +9,7 @@ from launch.event_handlers import OnProcessExit
 from launch.launch_description_sources import PythonLaunchDescriptionSource
 from launch.substitutions import LaunchConfiguration, PythonExpression
 from launch_ros.actions import Node
+from launch_ros.parameter_descriptions import ParameterValue
 
 QUIET = ['--ros-args', '--log-level', 'warn']
 
@@ -37,6 +38,10 @@ def generate_launch_description():
     grid_path = LaunchConfiguration('grid_path')
     grid_yaml = LaunchConfiguration('grid_yaml')
 
+    localization_mode = LaunchConfiguration('localization_mode')
+    mock_localization_rate = LaunchConfiguration('mock_localization_rate')
+    sensor_profile = LaunchConfiguration('sensor_profile')
+
     sim = IncludeLaunchDescription(
         PythonLaunchDescriptionSource(os.path.join(gazebo_dir, 'launch', 'sim.launch.py')),
         condition=IfCondition(LaunchConfiguration('start_sim')),
@@ -44,6 +49,7 @@ def generate_launch_description():
             'world': world,
             'calibration': calibration,
             'gazebo_gui': gazebo_gui,
+            'sensor_profile': sensor_profile,
             'spawn_x': spawn_x,
             'spawn_y': spawn_y,
             'spawn_z': spawn_z,
@@ -68,7 +74,8 @@ def generate_launch_description():
                 'sources.open_loop': PythonExpression(["'false' if '", mode, "' == 'calibration' else '", ekf_open_loop, "'"]),
             },
         ],
-        condition=IfCondition(use_odometry),
+        condition=IfCondition(PythonExpression([
+            "'", localization_mode, "' == 'ndt' and '", use_odometry, "' == 'true'"])),
     )
     open_loop = Node(
         package='autowheel_control',
@@ -76,7 +83,7 @@ def generate_launch_description():
         output='screen',
         parameters=[{'use_sim_time': use_sim_time, 'calibration_file': calibration}],
         condition=IfCondition(PythonExpression([
-            "'", mode, "' != 'calibration' and '", ekf_open_loop, "' == 'true'"])),
+            "'", localization_mode, "' == 'ndt' and '", mode, "' != 'calibration' and '", ekf_open_loop, "' == 'true'"])),
     )
     pointcloud_filter = Node(
         package='autowheel_perception',
@@ -96,6 +103,7 @@ def generate_launch_description():
         package='autowheel_ndt',
         executable='ndt_node',
         output='screen',
+        condition=IfCondition(PythonExpression(["'", localization_mode, "' == 'ndt'"])),
         parameters=[os.path.join(bringup_dir, 'config', 'core_ndt.yaml'), {
             'use_sim_time': use_sim_time,
             'mode': mode,
@@ -119,6 +127,21 @@ def generate_launch_description():
                 "'true' if '", mode, "' in ('localization', 'mapping') and '", use_odometry, "' == 'true' else 'false'"]),
         }],
         remappings=[('/lidar_16/points', '/lidar_16/filtered_points')],
+    )
+    mock_localization = Node(
+        package='autowheel_control',
+        executable='gz_mock_localization',
+        name='gz_mock_localization',
+        output='screen',
+        condition=IfCondition(PythonExpression(["'", localization_mode, "' == 'mock_gt'"])),
+        parameters=[{
+            'use_sim_time': use_sim_time,
+            'rate_hz': ParameterValue(mock_localization_rate, value_type=float),
+            'origin_x': ParameterValue(spawn_x, value_type=float),
+            'origin_y': ParameterValue(spawn_y, value_type=float),
+            'origin_z': ParameterValue(spawn_z, value_type=float),
+            'origin_yaw': ParameterValue(spawn_yaw, value_type=float),
+        }],
     )
     map_server = Node(
         package='nav2_map_server',
@@ -215,6 +238,8 @@ def generate_launch_description():
         DeclareLaunchArgument('use_map_server', default_value='true'),
         DeclareLaunchArgument('manage_saved_map', default_value='true'),
         DeclareLaunchArgument('mode', default_value='mapping'),
+        DeclareLaunchArgument('localization_mode', default_value='ndt'),
+        DeclareLaunchArgument('mock_localization_rate', default_value='10.0'),
         DeclareLaunchArgument('calibration', default_value=''),
         DeclareLaunchArgument('autosave_interval', default_value='5.0'),
         DeclareLaunchArgument('wait_for_initial_pose', default_value='true'),
@@ -228,6 +253,7 @@ def generate_launch_description():
         open_loop,
         DeclareLaunchArgument('world', default_value='campus.sdf'),
         DeclareLaunchArgument('gazebo_gui', default_value='true'),
+        DeclareLaunchArgument('sensor_profile', default_value='full'),
         DeclareLaunchArgument('spawn_x', default_value='24.0'),
         DeclareLaunchArgument('spawn_y', default_value='6.0'),
         DeclareLaunchArgument('spawn_z', default_value='0.0'),
@@ -239,6 +265,7 @@ def generate_launch_description():
         ekf,
         pointcloud_filter,
         ndt,
+        mock_localization,
         saved_map,
         slice_scan,
         nav,
@@ -247,5 +274,5 @@ def generate_launch_description():
         *[RegisterEventHandler(OnProcessExit(
             target_action=action,
             on_exit=[Shutdown(reason='Core localization/perception node exited')],
-        )) for action in (ekf, pointcloud_filter, ndt)],
+        )) for action in (ekf, pointcloud_filter, ndt, mock_localization)],
     ])

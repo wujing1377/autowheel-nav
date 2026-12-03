@@ -1,5 +1,12 @@
 <?xml version="1.0"?>
 <robot name="autowheel" xmlns:xacro="http://www.ros.org/wiki/xacro">
+  <xacro:arg name="sensor_profile" default="full"/>
+  <xacro:property name="fast_sim" value="${'$(arg sensor_profile)' == 'fast'}"/>
+  <xacro:property name="imu_rate" value="${50 if fast_sim else 100}"/>
+  <xacro:property name="c16_h_samples" value="${450 if fast_sim else 1800}"/>
+  <xacro:property name="c16_v_samples" value="${8 if fast_sim else 16}"/>
+  <xacro:property name="n10_samples" value="${180 if fast_sim else 450}"/>
+
   <xacro:include filename="wheelchair_geometry.urdf.xacro"/>
 
   <link name="imu_link">
@@ -48,26 +55,33 @@
     <plugin filename="gz-sim-apply-joint-force-system" name="gz::sim::systems::ApplyJointForce">
       <joint_name>rear_right_wheel_joint</joint_name>
     </plugin>
+    <plugin filename="gz-sim-odometry-publisher-system" name="gz::sim::systems::OdometryPublisher">
+      <dimensions>3</dimensions>
+      <odom_topic>/sim/ground_truth_odom</odom_topic>
+      <odom_publish_frequency>50</odom_publish_frequency>
+    </plugin>
   </gazebo>
 
-  <gazebo reference="gnss_link">
-    <sensor name="gnss" type="navsat">
-      <always_on>1</always_on>
-      <update_rate>5</update_rate>
-      <topic>/gnss/fix</topic>
-      <navsat>
-        <position_sensing>
-          <horizontal><noise type="gaussian"><mean>0</mean><stddev>0.000018</stddev></noise></horizontal>
-          <vertical><noise type="gaussian"><mean>0</mean><stddev>3.0</stddev></noise></vertical>
-        </position_sensing>
-      </navsat>
-    </sensor>
-  </gazebo>
+  <xacro:unless value="${fast_sim}">
+    <gazebo reference="gnss_link">
+      <sensor name="gnss" type="navsat">
+        <always_on>1</always_on>
+        <update_rate>5</update_rate>
+        <topic>/gnss/fix</topic>
+        <navsat>
+          <position_sensing>
+            <horizontal><noise type="gaussian"><mean>0</mean><stddev>0.000018</stddev></noise></horizontal>
+            <vertical><noise type="gaussian"><mean>0</mean><stddev>3.0</stddev></noise></vertical>
+          </position_sensing>
+        </navsat>
+      </sensor>
+    </gazebo>
+  </xacro:unless>
 
   <gazebo reference="imu_link">
     <sensor name="imu" type="imu">
       <always_on>1</always_on>
-      <update_rate>100</update_rate>
+      <update_rate>${imu_rate}</update_rate>
       <visualize>false</visualize>
       <topic>/imu/data</topic>
       <imu>
@@ -85,7 +99,7 @@
     </sensor>
   </gazebo>
 
-  <!-- C16 3D lidar: 360 deg, 16 beams, +/-15 deg, 10 Hz, ~0.2 deg H-res, realistic 1.8cm noise. -->
+  <!-- C16 3D lidar: full=1800x16, fast=450x8, 10 Hz, realistic 1.8cm noise. -->
   <gazebo reference="lidar_16_link">
     <sensor name="lidar_16" type="gpu_lidar">
       <always_on>1</always_on>
@@ -96,13 +110,13 @@
         <visibility_mask>1</visibility_mask>
         <scan>
           <horizontal>
-            <samples>1800</samples>
+            <samples>${c16_h_samples}</samples>
             <resolution>1</resolution>
             <min_angle>-3.14159265</min_angle>
             <max_angle>3.14159265</max_angle>
           </horizontal>
           <vertical>
-            <samples>16</samples>
+            <samples>${c16_v_samples}</samples>
             <resolution>1</resolution>
             <min_angle>-0.261799</min_angle>
             <max_angle>0.261799</max_angle>
@@ -134,7 +148,7 @@
           <visibility_mask>1</visibility_mask>
           <scan>
             <horizontal>
-              <samples>450</samples>
+              <samples>${n10_samples}</samples>
               <resolution>1</resolution>
               <min_angle>-3.14159265</min_angle>
               <max_angle>3.14159265</max_angle>

@@ -146,7 +146,7 @@
     <child link="rear_left_wheel" />
     <origin xyz="0 0.255 0.015" rpy="0 0 0" />
     <axis xyz="0 -1 0" />
-    <dynamics damping="0.015" />
+    <dynamics damping="0.8" friction="1.5" />
   </joint>
   <link name="front_left_fork">
     <visual>
@@ -214,8 +214,8 @@
     </visual>
   </gazebo>
   <gazebo reference="front_left_wheel">
-    <mu1>0.02</mu1>
-    <mu2>0.02</mu2>
+    <mu1>0.6</mu1>
+    <mu2>0.6</mu2>
   </gazebo>
   <joint name="front_left_wheel_joint" type="continuous">
     <parent link="front_left_fork" />
@@ -315,7 +315,7 @@
     <child link="rear_right_wheel" />
     <origin xyz="0 -0.255 0.015" rpy="0 0 0" />
     <axis xyz="0 -1 0" />
-    <dynamics damping="0.015" />
+    <dynamics damping="0.8" friction="1.5" />
   </joint>
   <link name="front_right_fork">
     <visual>
@@ -383,8 +383,8 @@
     </visual>
   </gazebo>
   <gazebo reference="front_right_wheel">
-    <mu1>0.02</mu1>
-    <mu2>0.02</mu2>
+    <mu1>0.6</mu1>
+    <mu2>0.6</mu2>
   </gazebo>
   <joint name="front_right_wheel_joint" type="continuous">
     <parent link="front_right_fork" />

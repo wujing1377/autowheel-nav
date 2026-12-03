@@ -58,7 +58,7 @@ controller_server:
       max_angular_accel: 1.50
       simulate_ahead_time: 1.0
       rotate_to_heading_once: false
-      closed_loop: true
+      closed_loop: false
 
       # Primary MPPI controller parameters (configured under the same 'FollowPath' namespace).
       time_steps: 48
@@ -136,7 +136,7 @@ controller_server:
       CostCritic:
         enabled: true
         cost_power: 1
-        cost_weight: 3.81
+        cost_weight: 6.5
         critical_cost: 300.0
         consider_footprint: true
         collision_cost: 1000000.0
@@ -156,10 +156,11 @@ local_costmap:
       resolution: 0.05
       transform_tolerance: 0.6
       footprint: "[ [0.78, 0.30], [0.78, -0.30], [-0.28, -0.30], [-0.28, 0.30] ]"
+      footprint_padding: 0.08
       plugins: ["voxel_layer", "obstacle_layer", "inflation_layer"]
       inflation_layer:
         plugin: "nav2_costmap_2d::InflationLayer"
-        cost_scaling_factor: 6.0
+        cost_scaling_factor: 3.0
         inflation_radius: 0.85
       obstacle_layer:
         plugin: "nav2_costmap_2d::ObstacleLayer"
@@ -226,6 +227,7 @@ global_costmap:
       global_frame: map
       robot_base_frame: base_link
       footprint: "[ [0.78, 0.30], [0.78, -0.30], [-0.28, -0.30], [-0.28, 0.30] ]"
+      footprint_padding: 0.08
       resolution: 0.05
       transform_tolerance: 0.6
       track_unknown_space: true
@@ -237,7 +239,7 @@ global_costmap:
         trinary_costmap: False
       inflation_layer:
         plugin: "nav2_costmap_2d::InflationLayer"
-        cost_scaling_factor: 6.0
+        cost_scaling_factor: 3.0
         inflation_radius: 0.85
       always_send_full_costmap: True
 
@@ -319,8 +321,9 @@ velocity_smoother:
 # Native Nav2 collision_monitor sized OUTSIDE the sensor self-crop box:
 #   - Wheelchair physical footprint: x in [-0.28, 0.78], y in [-0.30, 0.30]
 #   - C16 + N10 self-crop box:       x in [-0.45, 0.92], y in [-0.42, 0.42]
-#   - PolygonStop active band:       +0.14 m front (1.06), +0.08 m side (+/-0.50), +0.08 m rear (-0.53)
-#   - PolygonSlowdown buffer:        +0.29 m ahead of stop (1.35), +/-0.58 side, -0.60 rear
+#   - PolygonStop forward stop:      +0.06 m front (0.98), +0.02 m side (+/-0.44), chamfered rear (-0.42)
+#   - PolygonStop rotate/stopped:    tight inner last-resort lock at self-crop edge (+/-0.42 rear/non-sweeping, +/-0.46 sweeping front)
+#   - PolygonSlowdown buffer:        +0.37 m ahead of stop (1.35), +/-0.58 side, -0.60 rear
 collision_monitor:
   ros__parameters:
     base_frame_id: "base_link"
@@ -332,7 +335,7 @@ collision_monitor:
     source_timeout: 1.0
     base_shift_correction: True
     stop_pub_timeout: 2.0
-    polygons: ["PolygonStop", "PolygonSlowdown", "FootprintApproach"]
+    polygons: ["PolygonStop", "PolygonSlowdown"]
     PolygonStop:
       type: "velocity_polygon"
       action_type: "stop"
@@ -341,29 +344,26 @@ collision_monitor:
       enabled: True
       holonomic: false
       velocity_polygons: ["translation_forward", "rotate_left", "rotate_right", "stopped"]
-      # Forward motion keeps generous front stop margin (+1.06 m) with chamfered front corners.
-      # Directional rotation polygons guard the swept corners (front-left + rear-right for CCW,
-      # front-right + rear-left for CW) while letting the chair turn AWAY from a close side obstacle.
       translation_forward:
-        points: "[[1.06, 0.34], [1.06, -0.34], [0.90, -0.50], [-0.45, -0.50], [-0.45, 0.50], [0.90, 0.50]]"
+        points: "[[0.98, 0.28], [0.98, -0.28], [0.84, -0.44], [-0.32, -0.44], [-0.42, -0.26], [-0.42, 0.26], [-0.32, 0.44], [0.84, 0.44]]"
         linear_min: 0.02
         linear_max: 1.5
         theta_min: -1.5
         theta_max: 1.5
       rotate_left:
-        points: "[[0.92, 0.25], [0.92, -0.25], [0.76, -0.42], [-0.45, -0.50], [-0.45, 0.42], [0.76, 0.50]]"
+        points: "[[0.92, 0.25], [0.92, -0.25], [0.76, -0.42], [-0.32, -0.36], [-0.42, -0.22], [-0.42, 0.22], [-0.32, 0.36], [0.76, 0.46]]"
         linear_min: -0.05
         linear_max: 0.02
         theta_min: 0.02
         theta_max: 1.5
       rotate_right:
-        points: "[[0.92, 0.25], [0.92, -0.25], [0.76, -0.50], [-0.45, -0.42], [-0.45, 0.50], [0.76, 0.42]]"
+        points: "[[0.92, 0.25], [0.92, -0.25], [0.76, -0.46], [-0.32, -0.36], [-0.42, -0.22], [-0.42, 0.22], [-0.32, 0.36], [0.76, 0.42]]"
         linear_min: -0.05
         linear_max: 0.02
         theta_min: -1.5
         theta_max: -0.02
       stopped:
-        points: "[[0.92, 0.25], [0.92, -0.25], [0.76, -0.45], [-0.45, -0.45], [-0.45, 0.45], [0.76, 0.45]]"
+        points: "[[0.92, 0.25], [0.92, -0.25], [0.76, -0.42], [-0.32, -0.36], [-0.42, -0.22], [-0.42, 0.22], [-0.32, 0.36], [0.76, 0.42]]"
         linear_min: -1.5
         linear_max: 1.5
         theta_min: -1.5
@@ -374,15 +374,6 @@ collision_monitor:
       points: "[[1.35, 0.58], [1.35, -0.58], [-0.60, -0.58], [-0.60, 0.58]]"
       linear_limit: 0.25
       angular_limit: 0.50
-      min_points: 4
-      visualize: False
-      enabled: True
-    FootprintApproach:
-      type: "polygon"
-      action_type: "approach"
-      footprint_topic: "/local_costmap/published_footprint"
-      time_before_collision: 0.65
-      simulation_time_step: 0.1
       min_points: 4
       visualize: False
       enabled: True

@@ -21,6 +21,7 @@ setup(
             'drive_calibrator = autowheel_control.drive_calibrator:main',
             'nav2_initializer = autowheel_control.nav2_initializer:main',
             'web_navigation = autowheel_control.web_navigation:main',
+            'gz_mock_localization = autowheel_control.gz_mock_localization:main',
         ],
     },
 )

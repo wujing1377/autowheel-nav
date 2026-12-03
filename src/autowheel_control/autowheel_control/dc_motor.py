@@ -7,7 +7,7 @@ saturated speed-duty characteristic matching calibration/real_drive.json
 
 Supports the same arbitration surface as real_base:
 - /joy/raw_wheels, /joy/cmd_vel, /joy/brake, /joy/release, /joy/connected
-- /pwm (open-loop duty) and /cmd_vel (feedforward + gyro yaw loop)
+- /pwm (open-loop duty) and /cmd_vel (pure open-loop feedforward)
 - /vehicle/stop, /vehicle/coast, /vehicle/motor_state, /vehicle/base_connected, /vehicle/trim
 """
 
@@ -65,7 +65,7 @@ def wheel_speed_for_duty(duty, deadzone=0.03):
 class DcMotor(Node):
     def __init__(self):
         super().__init__('dc_motor')
-        self.declare_parameter('tau_stall', 8.0)
+        self.declare_parameter('tau_stall', 20.0)
         self.declare_parameter('v_no_load', 1.95)
         self.declare_parameter('deadzone_duty', 0.03)
         self.declare_parameter('wheel_radius', 0.145)
@@ -79,8 +79,11 @@ class DcMotor(Node):
         self.declare_parameter('calibration_file', '')
         self.declare_parameter('left_trim_pm', 1000)
         self.declare_parameter('right_trim_pm', 1000)
-        self.declare_parameter('brake_torque', 4.0)
+        self.declare_parameter('brake_torque', 12.0)
         self.declare_parameter('brake_speed_threshold', 0.05)
+        self.declare_parameter('gear_damping', 0.8)
+        self.declare_parameter('gear_friction', 1.5)
+        self.declare_parameter('v_droop', 0.08)
         self.declare_parameter('coast', False)
         self.declare_parameter('left_joint', 'rear_left_wheel_joint')
         self.declare_parameter('right_joint', 'rear_right_wheel_joint')
@@ -100,6 +103,9 @@ class DcMotor(Node):
         self.trim_right_pm = int(self.get_parameter('right_trim_pm').value)
         self.brake_torque = float(self.get_parameter('brake_torque').value)
         self.brake_speed_threshold = float(self.get_parameter('brake_speed_threshold').value)
+        self.gear_damping = float(self.get_parameter('gear_damping').value)
+        self.gear_friction = float(self.get_parameter('gear_friction').value)
+        self.v_droop = max(0.02, float(self.get_parameter('v_droop').value))
         self.coast = bool(self.get_parameter('coast').value)
         self.left_joint = self.get_parameter('left_joint').value
         self.right_joint = self.get_parameter('right_joint').value
@@ -172,7 +178,6 @@ class DcMotor(Node):
         self._miss_ticks = 0
         self._imu_wz = 0.0
         self._imu_ns = None
-        self._w_int = 0.0
 
         period = 1.0 / float(self.get_parameter('publish_rate').value)
         self.create_timer(period, self._tick)
@@ -292,9 +297,23 @@ class DcMotor(Node):
         return (now - stamp_ns) < self.cmd_timeout * 1e9
 
     def _velocity_to_duties(self, v, w):
-        v_duty = self.feedforward.duty(v) if self.feedforward is not None else DriveFeedforward.fallback(v)
-        w_duty = self._yaw_duty(w)
-        return clamp(v_duty - w_duty, -1.0, 1.0), clamp(v_duty + w_duty, -1.0, 1.0)
+        if (abs(v) < 0.04 and abs(w) >= 0.04) or (abs(v) < 0.06 and abs(w) >= 0.15):
+            if self.angular_feedforward is not None:
+                duty = self.angular_feedforward.duty(w)
+            else:
+                duty = DriveFeedforward.angular_fallback(w)
+            return clamp(-duty, -1.0, 1.0), clamp(duty, -1.0, 1.0)
+        track = self.track if (math.isfinite(self.track) and self.track > 0) else 0.51
+        offset = w * (track / 2.0)
+        left_v = v - offset
+        right_v = v + offset
+        if self.feedforward is not None:
+            left = self.feedforward.duty(left_v)
+            right = self.feedforward.duty(right_v)
+        else:
+            left = DriveFeedforward.fallback(left_v)
+            right = DriveFeedforward.fallback(right_v)
+        return clamp(left, -1.0, 1.0), clamp(right, -1.0, 1.0)
 
     def _duties(self):
         if self.stop_latched:
@@ -316,19 +335,6 @@ class DcMotor(Node):
             return 0.0, 0.0
         return self._velocity_to_duties(self._cmd.linear.x, self._cmd.angular.z)
 
-    def _yaw_duty(self, w_cmd):
-        measured = self._imu_wz if self._fresh(self._imu_ns) else 0.0
-        error = w_cmd - measured
-        if abs(w_cmd) < 0.05 and abs(measured) < 0.08:
-            self._w_int = 0.0
-            return 0.0
-        self._w_int = clamp(self._w_int + error * 0.01, -0.35, 0.35)
-        if self.angular_feedforward is not None:
-            feedforward = self.angular_feedforward.duty(w_cmd)
-        else:
-            feedforward = 0.14 * w_cmd
-        return clamp(feedforward + 0.55 * error + 0.50 * self._w_int, -0.85, 0.85)
-
     def _torque(self, duty, joint):
         trim_scale = (self.trim_left_pm if joint == self.left_joint else self.trim_right_pm) / 1000.0
         eff_duty = clamp(duty * trim_scale, -1.0, 1.0)
@@ -344,8 +350,15 @@ class DcMotor(Node):
                 return 0.0
             direction = 1.0 if omega_fwd > 0.0 else -1.0
             return -self.forward_sign * self.brake_torque * direction
-        tau = self.tau_stall * ((v_target - wheel_speed) / 0.25)
-        tau = clamp(tau, -self.tau_stall, self.tau_stall)
+        omega_target = v_target / self.wheel_radius
+        sign = 1.0 if v_target > 0.0 else -1.0
+        tau_cap = min(self.tau_stall, 6.0 + max(0.0, self.tau_stall - 6.0) * abs(eff_duty))
+        tau = (
+            sign * self.gear_friction
+            + self.gear_damping * omega_target
+            + self.tau_stall * ((v_target - wheel_speed) / self.v_droop)
+        )
+        tau = clamp(tau, -tau_cap, tau_cap)
         return self.forward_sign * tau
 
     def _set_stop(self, request, response):

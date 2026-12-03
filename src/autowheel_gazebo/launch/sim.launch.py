@@ -36,6 +36,7 @@ def generate_launch_description():
     spawn_z = LaunchConfiguration('spawn_z')
     spawn_yaw = LaunchConfiguration('spawn_yaw')
     gazebo_gui = LaunchConfiguration('gazebo_gui')
+    sensor_profile = LaunchConfiguration('sensor_profile')
     gui_config = os.path.join(gazebo_share, 'config', 'gui.config')
     urdf_out = os.environ.get('AUTOWHEEL_URDF_OUTPUT', '/tmp/autowheel.urdf')
 
@@ -47,7 +48,10 @@ def generate_launch_description():
         # On WSL use the local interface for Gazebo, its bridge and GUI.
         transport.append(SetEnvironmentVariable('GZ_IP', '127.0.0.1'))
 
-    robot_description = ParameterValue(Command(['xacro ', xacro_path]), value_type=str)
+    robot_description = ParameterValue(
+        Command(['xacro ', xacro_path, ' sensor_profile:=', sensor_profile]),
+        value_type=str,
+    )
 
     rendering = '--headless-rendering ' if os.environ.get('AUTOWHEEL_GZ_HEADLESS') == '1' else ''
     gz = IncludeLaunchDescription(
@@ -64,7 +68,7 @@ def generate_launch_description():
     )
 
     render_urdf = ExecuteProcess(
-        cmd=['bash', '-c', f'xacro {xacro_path} > {urdf_out}'],
+        cmd=['xacro', xacro_path, ['sensor_profile:=', sensor_profile], '-o', urdf_out],
         output='screen',
     )
 
@@ -113,7 +117,7 @@ def generate_launch_description():
         output='screen',
         parameters=[{
             'use_sim_time': True,
-            'tau_stall': 8.0,
+            'tau_stall': 20.0,
             'v_no_load': 1.95,
             'deadzone_duty': 0.03,
             'wheel_radius': dimensions['rear_wheel_diameter'] / 2000.0,
@@ -122,7 +126,10 @@ def generate_launch_description():
             'yaw_gain': 2.0,
             'min_yaw_duty': 0.05,
             'forward_sign': -1.0,
-            'brake_torque': 4.0,
+            'brake_torque': 12.0,
+            'gear_damping': 0.8,
+            'gear_friction': 1.5,
+            'v_droop': 0.08,
             'cmd_timeout': 0.25,
             'publish_rate': 100.0,
             'calibration_file': calibration,
@@ -134,6 +141,7 @@ def generate_launch_description():
         DeclareLaunchArgument('world', default_value='campus.sdf'),
         DeclareLaunchArgument('calibration', default_value=''),
         DeclareLaunchArgument('gazebo_gui', default_value='true'),
+        DeclareLaunchArgument('sensor_profile', default_value='full'),
         DeclareLaunchArgument('spawn_x', default_value='24.0'),
         DeclareLaunchArgument('spawn_y', default_value='6.0'),
         DeclareLaunchArgument('spawn_z', default_value='0.0'),

@@ -71,8 +71,6 @@ class RealBase(Node):
         self.declare_parameter('track_m', 0.0, startup)
         self.declare_parameter('left_trim_pm', -1)
         self.declare_parameter('right_trim_pm', -1)
-        self.declare_parameter('min_linear_speed', 0.10, startup)
-        self.declare_parameter('min_angular_speed', 0.35, startup)
 
         self.serial_port = self.get_parameter('serial_port').value
         self.host = self.get_parameter('host').value
@@ -123,8 +121,6 @@ class RealBase(Node):
         self.calibration_brake_at = -math.inf
         self.pwm = None
         self.velocity = None
-        self.min_linear_speed = max(0.0, float(self.get_parameter('min_linear_speed').value))
-        self.min_angular_speed = max(0.0, float(self.get_parameter('min_angular_speed').value))
 
         self.duties = [self.create_publisher(Float64, f'/duty/{side}', 10) for side in ('left', 'right')]
         self.brakes = [self.create_publisher(Bool, f'/brake/{side}', 10) for side in ('left', 'right')]
@@ -354,22 +350,6 @@ class RealBase(Node):
         response.message = 'coast requested' if self.coast else 'brake requested'
         return response
 
-    def _apply_safe_speed_floor(self, velocity, yaw):
-        """Enforce a safe non-zero minimum speed on autonomous /cmd_vel so low commands
-        overcome breakaway friction; executed duties are echoed on /duty/{left,right}
-        so open_loop_odometry / EKF stay automatically in sync."""
-        v, w = velocity, yaw
-        if abs(v) < 0.01 and abs(w) < 0.02:
-            return 0.0, 0.0
-        if abs(v) < 0.06 and abs(w) >= 0.02:
-            v = 0.0
-            if self.min_angular_speed > 0.0 and abs(w) < self.min_angular_speed:
-                w = math.copysign(self.min_angular_speed, w)
-            return v, w
-        if abs(v) >= 0.01 and self.min_linear_speed > 0.0 and abs(v) < self.min_linear_speed:
-            v = math.copysign(self.min_linear_speed, v)
-        return v, w
-
     def _velocity_to_duties(self, velocity, yaw):
         if (abs(velocity) < 0.04 and abs(yaw) >= 0.04) or (abs(velocity) < 0.06 and abs(yaw) >= 0.15):
             if self.angular_curve:
@@ -418,7 +398,6 @@ class RealBase(Node):
             _, velocity, yaw = self.velocity
             if not math.isfinite(velocity) or not math.isfinite(yaw):
                 return BRAKE
-            velocity, yaw = self._apply_safe_speed_floor(velocity, yaw)
             wheel_duties = self._velocity_to_duties(velocity, yaw)
         else:
             return 'C', 0, 0
